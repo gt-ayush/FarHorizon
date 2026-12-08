@@ -1,5 +1,6 @@
 package io.github.gt_ayush.farhorizon;
 
+import io.github.gt_ayush.farhorizon.terrain.TerrainMeshRenderer;
 import io.github.gt_ayush.farhorizon.terrain.TerrainSamplingCommand;
 import net.fabricmc.api.ClientModInitializer;
 import org.slf4j.Logger;
@@ -10,7 +11,8 @@ public final class FarHorizonClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        TerrainMeshRenderer.register();
         TerrainSamplingCommand.register();
-        LOGGER.info("FarHorizon client initialized; rendering features are not implemented yet.");
+        LOGGER.info("FarHorizon client initialized; base-height mesh preview is available.");
     }
 }

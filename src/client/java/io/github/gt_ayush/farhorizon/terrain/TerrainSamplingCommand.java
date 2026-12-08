@@ -176,6 +176,7 @@ public final class TerrainSamplingCommand {
             TerrainHeightGrid grid = task.get();
             client.execute(() -> {
                 if (client.level == clientLevel && client.player != null) {
+                    TerrainMeshRenderer.show(grid);
                     source.sendFeedback(Component.literal(formatResult(grid)));
                 }
             });
@@ -201,7 +202,8 @@ public final class TerrainSamplingCommand {
         return "Sampled " + grid.heights().size() + " base columns in "
                 + grid.dimension() + " from (" + grid.originX() + ", " + grid.originZ()
                 + "); height range " + minimumHeight + ".." + maximumHeight
-                + "; fingerprint " + grid.fingerprint().substring(0, 12);
+                + "; fingerprint " + grid.fingerprint().substring(0, 12)
+                + "; preview mesh prepared";
     }
 
     private static void sendFailure(

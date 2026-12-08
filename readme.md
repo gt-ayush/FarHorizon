@@ -489,16 +489,18 @@ rejected; coordinate and serialization tests pass.
   reported the same height range and fingerprint.
 
 This proof of concept samples base terrain heights only; it does not include
-carvers, surface features, structures, or rendered meshes. The command is
+carvers, surface features, or structures. Phase 2.3 adds a simple untextured
+surface preview of these samples, not a full terrain mesh. The command is
 limited to integrated singleplayer because seed and generator negotiation are
 not implemented for multiplayer. It accepts noise-based generators only, does
 not load or save chunks, and runs one bounded 8×8 sample at a time. Run
 `/farhorizon sample` from singleplayer chat; it samples 8×8 points at 16-block
-spacing, starting 128 blocks east of the player. The background executor has
-one worker and a queue capped at eight pending requests (one sample runs while
-up to eight wait); it keeps generation off the render and server tick threads.
-Modded generator behavior is not generally verified; these repeated samples
-are one modpack smoke test.
+spacing, starting 128 blocks east of the player. A successful sample displays
+the preview described in Phase 2.3. The background executor has one worker and
+a queue capped at eight pending requests (one sample runs while up to eight
+wait); it keeps generation off the render and server tick threads. Modded
+generator behavior is not generally verified; these repeated samples are one
+modpack smoke test.
 Vanilla-only runtime behavior has not been separately checked.
 
 **2.2 Worker lifecycle — complete**
@@ -514,10 +516,20 @@ Vanilla-only runtime behavior has not been separately checked.
   and worker shutdown.
 - [x] Keep all terrain generation away from render and server tick threads.
 
-**2.3 Basic rendering**
+**2.3 Basic rendering — implemented; live check pending**
 
-- Render a small LoD mesh with explicit graphics capability checks.
-- Add a fallback that leaves normal Minecraft rendering usable.
+- [x] Convert adjacent height samples into a bounded quad surface mesh.
+- [x] Submit the preview through Fabric's client level-render event with
+  camera-relative vertices and Minecraft's debug-quad render type.
+- [x] Check for a render device and compiled debug-quad pipeline; skip only the
+  FarHorizon preview when unavailable, leaving vanilla rendering untouched.
+- [x] Clear the preview when the client changes dimension or disconnects.
+- [x] Test mesh face count, sample ordering, and negative-coordinate placement.
+- [ ] Visually smoke-test the preview in a running client.
+
+The preview is a solid-color height surface, slightly offset to reduce
+z-fighting. It does not replace vanilla terrain, draw vertical sides, or use
+custom shaders. In-game rendering has not yet been verified.
 
 **Exit criteria:** repeat generation for the same inputs produces equivalent
 LoD data; missing/failed regions do not crash the game.
