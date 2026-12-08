@@ -88,30 +88,33 @@ Run focused tests with:
 | Build | Gradle 9.8.2 and Fabric Loom 1.19.7; `clean build` succeeds |
 | Client | Development client reached initialization and ran both FarHorizon entrypoints |
 | Dedicated server | Development server loaded FarHorizon and reached Minecraft's `Done` startup message |
-| Operating system | The development checks above were performed on Windows 11 |
+| Modded server smoke test | Minecraft 26.3 / Fabric Loader 0.20.1; FarHorizon reached `Done` among 197 loaded mods and captured a manifest containing 166 registries |
+| Operating system | Local development checks were performed on Windows 11 |
 | Distribution | No release has been published; GitHub Releases is the planned first distribution |
 
-These checks verify the minimal scaffold only. They are not a guarantee of
-compatibility with modpacks, other Minecraft versions, other loaders, or
-graphics hardware.
+These checks verify the scaffold and server registry-capture hook only. They
+are not a guarantee of terrain compatibility with modpacks, other Minecraft
+versions, other loaders, or graphics hardware.
 
 ### Known limitations
 
-- FarHorizon currently has startup entrypoints only. Terrain generation, LoD
-  rendering, network synchronization, sparse edit storage, cache persistence,
-  configuration, and performance features are not implemented.
+- FarHorizon has startup entrypoints and unconnected terrain-height generation
+  primitives. Runtime terrain generation, LoD rendering, network
+  synchronization, sparse edit storage, cache persistence, configuration, and
+  performance features are not implemented.
 - No gameplay or rendering behavior is currently provided.
 - Fabric API is required for server lifecycle events; no other mod dependency
   is currently required.
-- Modded registry/world-generation compatibility has not been tested or
-  promised.
+- One modded server startup verified registry capture with 197 loaded mods,
+  including Biomes O' Plenty. This does not verify peer-manifest comparison,
+  generated-terrain compatibility, or support for those mods.
 - Protocol version and capability negotiation primitives are implemented, but
   no login handshake or network protocol is wired up yet. The cache schema
   version is defined, but no persistent horizon cache exists.
-- Tests cover registry membership, protocol negotiation, and generation-input
-  comparison. Real modpack compatibility, registry value semantics, extraction
-  of generator settings/seed identity, and runtime synchronization remain
-  unverified.
+- Tests cover terrain-grid sampling, registry membership, protocol negotiation,
+  and generation-input comparison. Terrain generation against a running world,
+  full modpack compatibility, registry value semantics, extraction of generator
+  settings/seed identity, and runtime synchronization remain unverified.
 
 ## Protocol and cache compatibility policy
 
@@ -424,8 +427,9 @@ The current fingerprint covers registry and entry identifier membership only.
 It does not fingerprint registry values, block-state definitions, datapack
 contents, or world-generation settings, and must not be used by itself as proof
 that two worlds generate identical terrain. Phase 1.3 adds server lifecycle
-capture and synthetic modded-registry checks; real modpack validation remains
-unverified.
+capture and synthetic modded-registry checks. A user-provided modded server log
+also confirms that startup capture ran and reported 166 registries with 197
+mods loaded; it does not validate client comparison or terrain compatibility.
 
 **1.2 Coordinate and region model — complete**
 
@@ -453,6 +457,8 @@ transport remains Phase 4.1 work.
   clear it on `SERVER_STOPPED`, and provide a strict peer-manifest comparison.
 - [x] Test deterministic matching and a representative synthetic modded
   registry set.
+- [x] Smoke-test server lifecycle capture in a modded 26.3 server: FarHorizon
+  reached `Done` with 197 mods loaded and logged 166 captured registries.
 
 The manifest fingerprints registry and entry identifiers only. Generation
 fingerprints are inputs to the comparison contract; FarHorizon does not yet
