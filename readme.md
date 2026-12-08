@@ -541,7 +541,7 @@ LoD data; missing/failed regions do not crash the game.
 
 ### Phase 3 — Local cache
 
-**3.1 Cache schema and identity**
+**3.1 Cache schema and identity — complete**
 
 - [x] Define immutable packed region records and region cache identities.
 - [x] Include dimension, seed, registry, generator-settings fingerprints,
@@ -553,11 +553,21 @@ LoD data; missing/failed regions do not crash the game.
   Storage code must preserve the existing cache on rejection. Add migrations
   only as explicit, tested steps before replacing stored data.
 
-**3.2 Cache read/write**
+**3.2 Cache read/write — file store implemented; generation integration pending**
 
-- Implement cache-first lookup and atomic region updates.
-- Recover from an incomplete write or corrupt region without invalidating the
-  entire database.
+- [x] Add cache lookup and write operations using one file per region key.
+- [x] Bound packed payloads to 16 MiB, validate the schema and key identity,
+  and verify a SHA-256 checksum before returning cached bytes.
+- [x] Write to a temporary file in the cache directory and atomically replace
+  the region file; reads ignore incomplete temporary files.
+- [x] Report corrupt entries per region without changing them or blocking
+  unrelated lookups; a successfully regenerated record can replace that file.
+- [ ] Connect the store to region generation once it emits region-aligned
+  records with complete generation identity. The current `/farhorizon sample`
+  command produces preview-only grids and is intentionally not cached.
+
+The store takes its cache directory from its caller; selecting a default game
+directory and wiring it into the generation path remain pending.
 
 **3.3 Retention controls**
 
