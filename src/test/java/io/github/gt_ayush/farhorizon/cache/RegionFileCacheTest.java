@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,6 +40,42 @@ class RegionFileCacheTest {
         firstStore.write(record);
 
         assertEquals(Optional.of(record), new RegionFileCache(cacheDirectory).lookup(key));
+    }
+
+    @Test
+    void getOrGenerateUsesCacheBeforeCallingGeneratorAndStoresMisses() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey cachedKey = key(0);
+        PackedRegionRecord cachedRecord = record(cachedKey, (byte) 1);
+        store.write(cachedRecord);
+        AtomicInteger cachedGeneratorCalls = new AtomicInteger();
+
+        assertEquals(cachedRecord, store.getOrGenerate(cachedKey, () -> {
+            cachedGeneratorCalls.incrementAndGet();
+            return record(cachedKey, (byte) 9);
+        }));
+        assertEquals(0, cachedGeneratorCalls.get());
+
+        RegionCacheKey missingKey = key(1);
+        PackedRegionRecord generatedRecord = record(missingKey, (byte) 2);
+        AtomicInteger missGeneratorCalls = new AtomicInteger();
+        assertEquals(generatedRecord, store.getOrGenerate(missingKey, () -> {
+            missGeneratorCalls.incrementAndGet();
+            return generatedRecord;
+        }));
+        assertEquals(1, missGeneratorCalls.get());
+        assertEquals(Optional.of(generatedRecord), store.lookup(missingKey));
+    }
+
+    @Test
+    void getOrGenerateRejectsARecordForAnotherKey() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey requestedKey = key(0);
+        RegionCacheKey otherKey = key(1);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> store.getOrGenerate(requestedKey, () -> record(otherKey, (byte) 1)));
+        assertEquals(Optional.empty(), store.lookup(requestedKey));
     }
 
     @Test

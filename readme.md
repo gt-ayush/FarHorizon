@@ -555,7 +555,8 @@ LoD data; missing/failed regions do not crash the game.
 
 **3.2 Cache read/write — file store implemented; generation integration pending**
 
-- [x] Add cache lookup and write operations using one file per region key.
+- [x] Add cache-first `getOrGenerate` lookup and write operations using one
+  file per region key.
 - [x] Bound packed payloads to 16 MiB, validate the schema and key identity,
   and verify a SHA-256 checksum before returning cached bytes.
 - [x] Write to a temporary file in the cache directory and atomically replace
@@ -567,7 +568,8 @@ LoD data; missing/failed regions do not crash the game.
   command produces preview-only grids and is intentionally not cached.
 
 The store takes its cache directory from its caller; selecting a default game
-directory and wiring it into the generation path remain pending.
+directory and wiring it into the generation path remain pending. The store is
+synchronous, so callers must use it off client/server tick and render threads.
 
 **3.3 Retention controls**
 

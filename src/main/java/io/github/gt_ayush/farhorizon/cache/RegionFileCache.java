@@ -16,6 +16,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 public final class RegionFileCache {
     static final int FILE_MAGIC = 0x46485231;
@@ -43,6 +44,26 @@ public final class RegionFileCache {
         } catch (MalformedRegionRecordException exception) {
             throw new CorruptRegionException(key, path, exception);
         }
+    }
+
+    public PackedRegionRecord getOrGenerate(
+            RegionCacheKey key,
+            Supplier<PackedRegionRecord> generator) throws IOException {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(generator, "generator");
+
+        Optional<PackedRegionRecord> cached = lookup(key);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+
+        PackedRegionRecord generated = Objects.requireNonNull(
+                generator.get(), "generator returned null");
+        if (!key.equals(generated.key())) {
+            throw new IllegalArgumentException("Generated region record does not match the requested cache key");
+        }
+        write(generated);
+        return generated;
     }
 
     public void write(PackedRegionRecord record) throws IOException {
