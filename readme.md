@@ -69,6 +69,12 @@ before running a server. Generated Gradle files, build output, and development
 run data are ignored by Git. The build currently uses only Fabric Loader; no
 horizon functionality or Fabric API integration is implemented yet.
 
+Run focused tests with:
+
+```powershell
+.\gradlew.bat test
+```
+
 ## Current compatibility and limitations
 
 ### Target and verified environment
@@ -99,7 +105,9 @@ graphics hardware.
   promised.
 - Protocol and cache rules below are design policy only; no wire protocol or
   persistent horizon cache exists yet.
-- There are no feature tests yet; Gradle reports `test NO-SOURCE`.
+- Tests currently cover deterministic registry membership manifests only.
+  Registry value semantics, generator settings, and runtime synchronization are
+  not yet covered.
 
 ## Protocol and cache compatibility policy
 
@@ -381,9 +389,6 @@ optimizations before the correctness and compatibility foundations are proven.
 - [x] Complete a dedicated-server startup after the server operator reviewed
   and accepted Minecraft's EULA; the server loaded FarHorizon and reached the
   normal `Done` startup message.
-- No extra formatter, static-analysis tool, or test framework is added for the
-  entrypoint-only scaffold. Revisit these when there is feature behavior to
-  validate.
 
 **0.3 Establish contribution and compatibility policy — complete**
 
@@ -399,11 +404,23 @@ documented commands. No horizon features are claimed as implemented.
 
 ### Phase 1 — Shared compatibility foundation
 
-**1.1 Registry inventory**
+**1.1 Registry inventory — complete**
 
-- Identify generation-relevant registries and loader APIs.
-- Produce a deterministic manifest, excluding unstable runtime-only values.
-- Add tests showing that registration order does not change the manifest.
+- [x] Inventory static registries through `BuiltInRegistries` and live
+  datapack/world registries through `RegistryAccess`.
+- [x] Create a deterministic SHA-256 manifest from sorted registry and entry
+  identifiers. The capture method combines the builtin registry set with a
+  caller-provided live `RegistryAccess`.
+- [x] Test that registry/entry order does not affect the fingerprint, changed
+  membership changes it, and duplicate entry identifiers are rejected.
+- [x] Verify capture includes actual built-in registry membership.
+
+The current fingerprint covers registry and entry identifier membership only.
+It does not fingerprint registry values, block-state definitions, datapack
+contents, or world-generation settings, and must not be used by itself as proof
+that two worlds generate identical terrain. Lifecycle integration and
+representative modded-registry validation belong with protocol negotiation in
+Phase 1.3.
 
 **1.2 Coordinate and region model**
 
@@ -414,6 +431,8 @@ documented commands. No horizon features are claimed as implemented.
 
 - Define protocol and cache schema versions.
 - Negotiate capabilities and fail closed for incompatible generation inputs.
+- Capture and compare registry manifests at an appropriate world/server
+  lifecycle point; validate representative modded registry sets.
 
 **Exit criteria:** compatible/incompatible manifests are detected reliably;
 coordinate and serialization tests pass.
