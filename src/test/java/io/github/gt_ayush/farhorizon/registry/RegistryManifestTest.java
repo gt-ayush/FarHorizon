@@ -1,6 +1,7 @@
 package io.github.gt_ayush.farhorizon.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,6 +52,25 @@ class RegistryManifestTest {
                 id("minecraft:block"), List.of(id("minecraft:stone"), id("example:custom_block"))));
 
         assertNotEquals(original.fingerprint(), changed.fingerprint());
+    }
+
+    @Test
+    void moddedRegistryMembershipIsCapturedAndCompared() {
+        RegistryManifest local = RegistryManifest.fromEntries(Map.of(
+                id("example:worldgen/biome"),
+                List.of(id("example:crystal_marsh"), id("example:blue_forest"))));
+        RegistryManifest matchingPeer = RegistryManifest.fromEntries(Map.of(
+                id("example:worldgen/biome"),
+                List.of(id("example:blue_forest"), id("example:crystal_marsh"))));
+        RegistryManifest incompatiblePeer = RegistryManifest.fromEntries(Map.of(
+                id("example:worldgen/biome"),
+                List.of(id("example:crystal_marsh"))));
+
+        assertTrue(local.hasSameMembership(matchingPeer));
+        assertFalse(local.hasSameMembership(incompatiblePeer));
+        assertTrue(local.registries().stream().anyMatch(snapshot ->
+                snapshot.registryId().equals(id("example:worldgen/biome"))
+                        && snapshot.entryIds().contains(id("example:crystal_marsh"))));
     }
 
     @Test

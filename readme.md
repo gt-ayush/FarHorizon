@@ -83,6 +83,7 @@ Run focused tests with:
 | --- | --- |
 | Minecraft | 26.3 is the only declared target |
 | Loader | Fabric Loader 0.20.1 was used for verification; metadata requires 0.20.1 or newer |
+| Fabric API | 0.169.0+26.3 is required for server lifecycle registry capture |
 | Java | Java 25 is required; build and launch were verified using Temurin 25.0.5.1 |
 | Build | Gradle 9.8.2 and Fabric Loom 1.19.7; `clean build` succeeds |
 | Client | Development client reached initialization and ran both FarHorizon entrypoints |
@@ -100,20 +101,24 @@ graphics hardware.
   rendering, network synchronization, sparse edit storage, cache persistence,
   configuration, and performance features are not implemented.
 - No gameplay or rendering behavior is currently provided.
-- No Fabric API or third-party mod dependency is currently required.
+- Fabric API is required for server lifecycle events; no other mod dependency
+  is currently required.
 - Modded registry/world-generation compatibility has not been tested or
   promised.
-- Protocol and cache rules below are design policy only; no wire protocol or
-  persistent horizon cache exists yet.
-- Tests currently cover deterministic registry membership manifests only.
-  Registry value semantics, generator settings, and runtime synchronization are
-  not yet covered.
+- Protocol version and capability negotiation primitives are implemented, but
+  no login handshake or network protocol is wired up yet. The cache schema
+  version is defined, but no persistent horizon cache exists.
+- Tests cover registry membership, protocol negotiation, and generation-input
+  comparison. Real modpack compatibility, registry value semantics, extraction
+  of generator settings/seed identity, and runtime synchronization remain
+  unverified.
 
 ## Protocol and cache compatibility policy
 
 The network protocol and local cache have independent version numbers. Neither
 version is inferred from the Minecraft, Fabric Loader, Gradle, or mod version.
-The policies below take effect when the corresponding subsystem is implemented.
+The policies below guide the implementation. Phase 1.3 adds compatibility
+primitives; the login handshake and persistent cache remain future work.
 
 ### Network protocol
 
@@ -418,9 +423,9 @@ documented commands. No horizon features are claimed as implemented.
 The current fingerprint covers registry and entry identifier membership only.
 It does not fingerprint registry values, block-state definitions, datapack
 contents, or world-generation settings, and must not be used by itself as proof
-that two worlds generate identical terrain. Lifecycle integration and
-representative modded-registry validation belong with protocol negotiation in
-Phase 1.3.
+that two worlds generate identical terrain. Phase 1.3 adds server lifecycle
+capture and synthetic modded-registry checks; real modpack validation remains
+unverified.
 
 **1.2 Coordinate and region model — complete**
 
@@ -434,18 +439,29 @@ Phase 1.3.
   chunk/region encoding round-trips.
 
 The coordinate codec is a versioned serialization primitive, not the negotiated
-network protocol. Protocol compatibility and generation-input validation remain
-Phase 1.3 work.
+network protocol. Phase 1.3 adds compatibility primitives; actual login
+transport remains Phase 4.1 work.
 
-**1.3 Protocol compatibility**
+**1.3 Protocol compatibility — complete**
 
-- Define protocol and cache schema versions.
-- Negotiate capabilities and fail closed for incompatible generation inputs.
-- Capture and compare registry manifests at an appropriate world/server
-  lifecycle point; validate representative modded registry sets.
+- [x] Define independent network protocol 1.0 and cache schema 1 versions.
+- [x] Negotiate the highest common minor version, intersect supported
+  capabilities, and reject major-version or required-capability mismatches.
+- [x] Fail closed when dimension, seed, registry, or generator-settings
+  fingerprints differ; reject incomplete or non-canonical fingerprints.
+- [x] Capture the server's registry membership manifest on `SERVER_STARTED`,
+  clear it on `SERVER_STOPPED`, and provide a strict peer-manifest comparison.
+- [x] Test deterministic matching and a representative synthetic modded
+  registry set.
 
-**Exit criteria:** compatible/incompatible manifests are detected reliably;
-coordinate and serialization tests pass.
+The manifest fingerprints registry and entry identifiers only. Generation
+fingerprints are inputs to the comparison contract; FarHorizon does not yet
+extract seed or generator settings from Minecraft, exchange these values over a
+login channel, or prove that arbitrary modded worlds generate identically.
+The wire handshake is Phase 4.1.
+
+**Exit criteria:** incompatible protocol, registry, and generation inputs are
+rejected; coordinate and serialization tests pass.
 
 ### Phase 2 — Client-only terrain proof of concept
 
@@ -494,7 +510,8 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 
 **4.1 Session and capability negotiation**
 
-- Negotiate protocol version, registry manifest, dimension, and capabilities.
+- Exchange Phase 1.3 compatibility offers over the login channel and apply the
+  negotiated protocol, registry manifest, dimension, and capabilities.
 - Establish explicit behavior when the server disables horizon support.
 
 **4.2 Interest subscriptions**

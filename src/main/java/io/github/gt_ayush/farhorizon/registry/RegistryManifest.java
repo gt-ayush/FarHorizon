@@ -71,6 +71,11 @@ public final class RegistryManifest {
         return fingerprint;
     }
 
+    public boolean hasSameMembership(RegistryManifest other) {
+        Objects.requireNonNull(other, "other");
+        return fingerprint.equals(other.fingerprint);
+    }
+
     private static void addRegistry(
             Map<Identifier, Set<Identifier>> entriesByRegistry,
             Registry<?> registry) {

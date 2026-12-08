@@ -1,5 +1,6 @@
 package io.github.gt_ayush.farhorizon;
 
+import io.github.gt_ayush.farhorizon.registry.ServerRegistryCompatibility;
 import net.fabricmc.api.ModInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +11,7 @@ public final class FarHorizon implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        ServerRegistryCompatibility.register();
         LOGGER.info("FarHorizon initialized; horizon features are not implemented yet.");
     }
 }
