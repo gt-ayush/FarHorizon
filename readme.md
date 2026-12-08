@@ -543,8 +543,15 @@ LoD data; missing/failed regions do not crash the game.
 
 **3.1 Cache schema and identity**
 
-- Define packed region records and schema migration/version behavior.
-- Include all generation inputs in cache keys.
+- [x] Define immutable packed region records and region cache identities.
+- [x] Include dimension, seed, registry, generator-settings fingerprints,
+  region coordinates, and LoD in the cache-key fingerprint. Keep the key
+  encoding and generation-algorithm versions explicit and independent of the
+  cache schema version.
+- [x] Define schema-version classification. Schema 1 is the first format, so
+  no older format is migrated; invalid and unsupported versions are rejected.
+  Storage code must preserve the existing cache on rejection. Add migrations
+  only as explicit, tested steps before replacing stored data.
 
 **3.2 Cache read/write**
 
