@@ -198,11 +198,40 @@ The intended logical boundaries are:
 | `client` | Terrain generation, local cache, client networking, rendering |
 
 These are architectural names, not existing build modules or published JARs.
-The Minecraft version, mod loader(s), Java version, build system, mod ID, and
-initial license policy still need to be selected before implementation.
-Prefer a single distributable mod initially if that is simplest for the
-selected loader; separate server/client artifacts only when there is a concrete
-packaging benefit.
+The initial target is one Fabric mod artifact in this single repository;
+client/common source separation can be used without creating separate
+client/server JARs. Split into published artifacts only if the implementation
+later demonstrates a concrete benefit.
+
+### Phase 0.1 platform decisions
+
+| Decision | Selection |
+| --- | --- |
+| Game | Minecraft: Java Edition 26.3 |
+| Loader | Fabric |
+| Java baseline | Java 25, matching Minecraft 26.3's version metadata |
+| Build system | Gradle with Fabric Loom |
+| Mapping strategy | Use Minecraft's non-obfuscated names directly; do not configure Yarn/intermediary remapping for 26.3 |
+| Mod ID | `farhorizon` |
+| License | GNU GPL v3, retaining the existing [`LICENSE`](./LICENSE) |
+| Initial distribution | GitHub Releases |
+| Initial packaging | One Fabric mod artifact; keep client-only code separated from common/server code |
+
+These are project selections, not a claim that the build or mod has been
+created or tested. Minecraft's 26.3 metadata specifies Java 25. Fabric's
+metadata lists a stable loader for 26.3. Fabric Loom documents a non-remapping
+plugin path for Minecraft 26.1 and newer; the Fabric Yarn metadata endpoint
+returned no Yarn mapping entry for 26.3 when checked on 2026-12-08. Pin the
+specific Loader, Loom, and Gradle wrapper versions during Phase 0.2, then verify
+them with an actual clean build.
+
+References:
+
+- [Mojang version manifest](https://launchermeta.mojang.com/mc/game/version_manifest_v2.json)
+- [Minecraft 26.3 version metadata](https://piston-meta.mojang.com/v1/packages/4142ce6c33c3325c3da35162a1db19d4dc8b4677/26.3.json)
+- [Fabric Loader metadata for Minecraft 26.3](https://meta.fabricmc.net/v2/versions/loader/26.3)
+- [Fabric Loom documentation](https://docs.fabricmc.net/develop/loom/)
+- [Fabric Yarn metadata for Minecraft 26.3](https://meta.fabricmc.net/v2/versions/yarn/26.3)
 
 ## Development roadmap
 
@@ -211,11 +240,16 @@ optimizations before the correctness and compatibility foundations are proven.
 
 ### Phase 0 — Project decisions and build skeleton
 
-**0.1 Choose platform**
+**0.1 Choose platform — complete**
 
-- Select Minecraft version, loader, Java baseline, mappings, and build system.
-- Record supported versions and the first test environment.
-- Confirm mod ID, license intent, and distribution target.
+- Selected Minecraft Java Edition 26.3 with Fabric as the initial target.
+- Selected Java 25, Gradle with Fabric Loom, and Minecraft's non-obfuscated
+  names for development.
+- Selected mod ID `farhorizon`, retained GPL v3, and chose GitHub Releases for
+  initial distribution.
+- Limited the first compatibility target to Minecraft 26.3. This target still
+  needs build and runtime verification in Phase 0.2; no compatibility is
+  claimed yet.
 
 **0.2 Create the smallest loadable project**
 
