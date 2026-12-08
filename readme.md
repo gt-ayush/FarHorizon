@@ -492,21 +492,27 @@ This proof of concept samples base terrain heights only; it does not include
 carvers, surface features, structures, or rendered meshes. The command is
 limited to integrated singleplayer because seed and generator negotiation are
 not implemented for multiplayer. It accepts noise-based generators only, does
-not load or save chunks, and runs at most one bounded 8×8 sample request at a
-time. Run `/farhorizon sample` from singleplayer chat; it samples 8×8 points at
-16-block spacing, starting 128 blocks east of the player. Its single worker is
-the minimum needed to keep generation off the render and server tick threads;
-Phase 2.2 will extend this into the general worker lifecycle. Modded generator
-behavior is not generally verified; these repeated samples are one modpack
-smoke test.
+not load or save chunks, and runs one bounded 8×8 sample at a time. Run
+`/farhorizon sample` from singleplayer chat; it samples 8×8 points at 16-block
+spacing, starting 128 blocks east of the player. The background executor has
+one worker and a queue capped at eight pending requests (one sample runs while
+up to eight wait); it keeps generation off the render and server tick threads.
+Modded generator behavior is not generally verified; these repeated samples
+are one modpack smoke test.
 Vanilla-only runtime behavior has not been separately checked.
 
-**2.2 Worker lifecycle**
+**2.2 Worker lifecycle — complete**
 
-- Extend the proof-of-concept worker with priority scheduling and more complete
-  cancellation and failure handling.
-- Test queue bounds, cancellation, and worker shutdown.
-- Keep all generation away from render and server tick threads.
+- [x] Add a bounded priority executor with FIFO ordering among equal-priority
+  jobs (larger priority values run first); reject submissions when its pending
+  queue is full. Current sample requests share the same interactive priority.
+- [x] Allow sample requests to queue, then cancel pending and active work when
+  the client disconnects, changes dimension, or shuts down.
+- [x] Surface generation failures to the log and client, and reject work
+  explicitly after executor shutdown.
+- [x] Test priority ordering, queue bounds, cancellation, failure propagation,
+  and worker shutdown.
+- [x] Keep all terrain generation away from render and server tick threads.
 
 **2.3 Basic rendering**
 

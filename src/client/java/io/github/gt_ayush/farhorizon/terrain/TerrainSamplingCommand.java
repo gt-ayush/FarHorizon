@@ -2,14 +2,15 @@ package io.github.gt_ayush.farhorizon.terrain;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.github.gt_ayush.farhorizon.FarHorizon;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
@@ -37,20 +38,11 @@ public final class TerrainSamplingCommand {
     private static final int GRID_DEPTH = 8;
     private static final int SAMPLE_SPACING_BLOCKS = 16;
     private static final int EAST_OFFSET_BLOCKS = 128;
-    private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
-            1,
-            1,
-            0L,
-            TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(1),
-            task -> {
-                Thread thread = new Thread(task, "FarHorizon-terrain-sampler");
-                thread.setDaemon(true);
-                return thread;
-            },
-            new ThreadPoolExecutor.AbortPolicy());
-    private static final AtomicReference<FutureTask<TerrainHeightGrid>> ACTIVE_TASK =
-            new AtomicReference<>();
+    private static final int INTERACTIVE_PRIORITY = 100;
+    private static final PriorityTaskExecutor WORKERS =
+            new PriorityTaskExecutor(1, 8, "FarHorizon-terrain-sampler");
+    private static final Set<Future<TerrainHeightGrid>> ACTIVE_TASKS =
+            ConcurrentHashMap.newKeySet();
 
     private TerrainSamplingCommand() {
     }
@@ -61,9 +53,9 @@ public final class TerrainSamplingCommand {
                         .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("sample")
                                 .executes(context -> requestSample(context.getSource())))));
         ClientPlayConnectionEvents.DISCONNECT.register(
-                (handler, client) -> cancelActiveTask());
+                (handler, client) -> cancelActiveTasks());
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register(
-                (client, level) -> cancelActiveTask());
+                (client, level) -> cancelActiveTasks());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> stopWorkers());
     }
 
@@ -111,10 +103,7 @@ public final class TerrainSamplingCommand {
         RegistryAccess registryAccess = serverLevel.registryAccess();
         NoiseGeneratorSettings settings = noiseGenerator.generatorSettings().value();
 
-        FutureTask<TerrainHeightGrid> task = createTask(
-                client,
-                clientLevel,
-                source,
+        Callable<TerrainHeightGrid> task = createTask(
                 dimension,
                 originX,
                 originZ,
@@ -124,31 +113,29 @@ public final class TerrainSamplingCommand {
                 registryAccess,
                 noiseGenerator,
                 settings);
-        if (!ACTIVE_TASK.compareAndSet(null, task)) {
-            source.sendError(Component.literal(
-                    "A terrain sample is already running; wait for it to finish."));
-            return 0;
-        }
 
+        Future<TerrainHeightGrid> submittedTask;
         try {
-            WORKERS.execute(task);
+            synchronized (ACTIVE_TASKS) {
+                submittedTask = WORKERS.submit(
+                        INTERACTIVE_PRIORITY,
+                        task,
+                        completed -> completeTask(client, clientLevel, source, dimension, completed));
+                ACTIVE_TASKS.add(submittedTask);
+            }
         } catch (RejectedExecutionException exception) {
-            ACTIVE_TASK.compareAndSet(task, null);
-            LOGGER.warn("Terrain sample request was rejected because the worker is busy", exception);
+            LOGGER.warn("Terrain sample request was rejected because the worker queue is full", exception);
             source.sendError(Component.literal(
-                    "The terrain sampler is busy; wait briefly and try again."));
+                    "The terrain sample queue is full; wait for a sample to finish and try again."));
             return 0;
         }
 
         source.sendFeedback(Component.literal(
-                "Sampling 64 base-height columns in " + dimension + " off-thread."));
+                "Submitted a 64-column base-height sample in " + dimension + " off-thread."));
         return 1;
     }
 
-    private static FutureTask<TerrainHeightGrid> createTask(
-            Minecraft client,
-            ClientLevel clientLevel,
-            FabricClientCommandSource source,
+    private static Callable<TerrainHeightGrid> createTask(
             Identifier dimension,
             int originX,
             int originZ,
@@ -158,7 +145,7 @@ public final class TerrainSamplingCommand {
             RegistryAccess registryAccess,
             NoiseBasedChunkGenerator generator,
             NoiseGeneratorSettings settings) {
-        return new FutureTask<>(() -> {
+        return () -> {
             RandomState randomState = RandomState.create(
                     registryAccess.lookupOrThrow(Registries.NOISE), seed, settings);
             MinecraftBaseHeightSampler sampler = new MinecraftBaseHeightSampler(
@@ -173,29 +160,35 @@ public final class TerrainSamplingCommand {
                     GRID_DEPTH,
                     SAMPLE_SPACING_BLOCKS,
                     sampler);
-        }) {
-            @Override
-            protected void done() {
-                ACTIVE_TASK.compareAndSet(this, null);
-                try {
-                    TerrainHeightGrid grid = get();
-                    client.execute(() -> {
-                        if (client.level == clientLevel && client.player != null) {
-                            source.sendFeedback(Component.literal(formatResult(grid)));
-                        }
-                    });
-                } catch (CancellationException exception) {
-                    LOGGER.debug("Terrain sample was cancelled after the client world changed");
-                } catch (ExecutionException exception) {
-                    LOGGER.error("Terrain sampling failed for {}", dimension, exception.getCause());
-                    client.execute(() -> sendFailure(client, clientLevel, source));
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    LOGGER.error("Terrain sample result could not be collected", exception);
-                    client.execute(() -> sendFailure(client, clientLevel, source));
-                }
-            }
         };
+    }
+
+    private static void completeTask(
+            Minecraft client,
+            ClientLevel clientLevel,
+            FabricClientCommandSource source,
+            Identifier dimension,
+            Future<TerrainHeightGrid> task) {
+        synchronized (ACTIVE_TASKS) {
+            ACTIVE_TASKS.remove(task);
+        }
+        try {
+            TerrainHeightGrid grid = task.get();
+            client.execute(() -> {
+                if (client.level == clientLevel && client.player != null) {
+                    source.sendFeedback(Component.literal(formatResult(grid)));
+                }
+            });
+        } catch (CancellationException exception) {
+            LOGGER.debug("Terrain sample was cancelled after the client world changed");
+        } catch (ExecutionException exception) {
+            LOGGER.error("Terrain sampling failed for {}", dimension, exception.getCause());
+            client.execute(() -> sendFailure(client, clientLevel, source));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            LOGGER.error("Terrain sample result could not be collected", exception);
+            client.execute(() -> sendFailure(client, clientLevel, source));
+        }
     }
 
     private static String formatResult(TerrainHeightGrid grid) {
@@ -221,16 +214,16 @@ public final class TerrainSamplingCommand {
         }
     }
 
-    private static void cancelActiveTask() {
-        FutureTask<TerrainHeightGrid> task = ACTIVE_TASK.getAndSet(null);
-        if (task != null) {
-            task.cancel(true);
-            WORKERS.remove(task);
+    private static void cancelActiveTasks() {
+        List<Future<TerrainHeightGrid>> tasks;
+        synchronized (ACTIVE_TASKS) {
+            tasks = new ArrayList<>(ACTIVE_TASKS);
+            ACTIVE_TASKS.clear();
         }
+        tasks.forEach(task -> task.cancel(true));
     }
 
     private static void stopWorkers() {
-        cancelActiveTask();
         WORKERS.shutdownNow();
     }
 }
