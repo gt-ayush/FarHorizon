@@ -263,13 +263,12 @@ later demonstrates a concrete benefit.
 | Initial distribution | GitHub Releases |
 | Initial packaging | One Fabric mod artifact; keep client-only code separated from common/server code |
 
-These are project selections, not a claim that the build or mod has been
-created or tested. Minecraft's 26.3 metadata specifies Java 25. Fabric's
-metadata lists a stable loader for 26.3. Fabric Loom documents a non-remapping
-plugin path for Minecraft 26.1 and newer; the Fabric Yarn metadata endpoint
-returned no Yarn mapping entry for 26.3 when checked on 2026-12-08. Pin the
-specific Loader, Loom, and Gradle wrapper versions during Phase 0.2, then verify
-them with an actual clean build.
+These are project selections, not a compatibility claim beyond the tested
+setup. Minecraft's 26.3 metadata specifies Java 25. Fabric's metadata lists a
+stable loader for 26.3. Fabric Loom documents a non-remapping plugin path for
+Minecraft 26.1 and newer; the Fabric Yarn metadata endpoint returned no Yarn
+mapping entry for 26.3 when checked on 2026-12-08. Loader 0.20.1, Loom 1.19.7,
+and Gradle 9.8.2 are pinned in the scaffold and the clean build has passed.
 
 References:
 
@@ -293,30 +292,31 @@ optimizations before the correctness and compatibility foundations are proven.
   names for development.
 - Selected mod ID `farhorizon`, retained GPL v3, and chose GitHub Releases for
   initial distribution.
-- Limited the first compatibility target to Minecraft 26.3. This target still
-  needs build and runtime verification in Phase 0.2; no compatibility is
-  claimed yet.
+- Limited the first compatibility target to Minecraft 26.3. The clean build
+  and development client have been verified for this target; broader
+  compatibility is not claimed.
 
-**0.2 Create the smallest loadable project — in progress**
+**0.2 Create the smallest loadable project — complete**
 
 - [x] Add Gradle/Loom build files, Fabric metadata, split client/common source
   sets, and minimal entrypoints.
 - [x] Build the mod with Gradle 9.8.2, Fabric Loom 1.19.7, Fabric Loader 0.20.1,
   and Java 25.
 - [x] Launch the development client and confirm both mod entrypoints initialize.
-- [ ] Complete a dedicated-server startup after the server operator reviews and
-  accepts Minecraft's EULA; the test launch loaded FarHorizon, then stopped at
-  the expected `eula=false` gate.
-- [ ] Add formatting, static checks, or tests only when the project has code
-  that benefits from them; the current scaffold has no feature tests.
+- [x] Complete a dedicated-server startup after the server operator reviewed
+  and accepted Minecraft's EULA; the server loaded FarHorizon and reached the
+  normal `Done` startup message.
+- No extra formatter, static-analysis tool, or test framework is added for the
+  entrypoint-only scaffold. Revisit these when there is feature behavior to
+  validate.
 
 **0.3 Establish contribution and compatibility policy**
 
 - Document supported environment and known limitations.
 - Define how protocol versions and cache schema versions will evolve.
 
-**Exit criteria:** clean build and development launch work from documented
-commands; no horizon features are claimed as implemented.
+**Exit criteria:** clean build and development client/server launch work from
+documented commands. No horizon features are claimed as implemented.
 
 ### Phase 1 — Shared compatibility foundation
 
