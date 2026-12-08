@@ -422,10 +422,20 @@ that two worlds generate identical terrain. Lifecycle integration and
 representative modded-registry validation belong with protocol negotiation in
 Phase 1.3.
 
-**1.2 Coordinate and region model**
+**1.2 Coordinate and region model — complete**
 
-- Define dimension-aware chunk/region coordinates, bounds, and serialization.
-- Add boundary tests for negative coordinates, region edges, and dimensions.
+- [x] Add dimension-aware chunk coordinates and 32×32-chunk regions, including
+  bounds, containment, and local offsets.
+- [x] Convert block-to-chunk and chunk-to-region coordinates with floor-based
+  arithmetic so negative coordinates map correctly.
+- [x] Add version-1 binary coordinate encoding with bounded UTF-8 dimension
+  identifiers; reject unsupported versions and malformed identifiers.
+- [x] Test negative coordinates, region edges, dimension separation, and
+  chunk/region encoding round-trips.
+
+The coordinate codec is a versioned serialization primitive, not the negotiated
+network protocol. Protocol compatibility and generation-input validation remain
+Phase 1.3 work.
 
 **1.3 Protocol compatibility**
 
