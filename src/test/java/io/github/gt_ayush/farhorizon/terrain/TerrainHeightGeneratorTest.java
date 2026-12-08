@@ -1,6 +1,7 @@
 package io.github.gt_ayush.farhorizon.terrain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,9 +19,13 @@ class TerrainHeightGeneratorTest {
                 OVERWORLD, -12, 20, 4, 3, 8, TerrainHeightGeneratorTest::sampleHeight);
 
         assertEquals(first, second);
+        assertEquals(first.fingerprint(), second.fingerprint());
         assertEquals(12, first.heights().size());
         assertEquals(sampleHeight(-12, 20), first.heightAt(0, 0));
         assertEquals(sampleHeight(12, 36), first.heightAt(3, 2));
+        TerrainHeightGrid different = TerrainHeightGenerator.generate(
+                OVERWORLD, -12, 20, 4, 3, 8, (x, z) -> sampleHeight(x, z) + 1);
+        assertNotEquals(first.fingerprint(), different.fingerprint());
     }
 
     @Test

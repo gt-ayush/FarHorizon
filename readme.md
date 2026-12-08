@@ -89,19 +89,20 @@ Run focused tests with:
 | Client | Development client reached initialization and ran both FarHorizon entrypoints |
 | Dedicated server | Development server loaded FarHorizon and reached Minecraft's `Done` startup message |
 | Modded server smoke test | Minecraft 26.3 / Fabric Loader 0.20.1; FarHorizon reached `Done` among 197 loaded mods and captured a manifest containing 166 registries |
+| Modded client sample | Minecraft 26.3 / Fabric Loader 0.20.1; `/farhorizon sample` returned 64 heights with 272 mods loaded |
 | Operating system | Local development checks were performed on Windows 11 |
 | Distribution | No release has been published; GitHub Releases is the planned first distribution |
 
-These checks verify the scaffold and server registry-capture hook only. They
-are not a guarantee of terrain compatibility with modpacks, other Minecraft
-versions, other loaders, or graphics hardware.
+These checks verify the scaffold, server registry-capture hook, and one bounded
+terrain-sampling request. They are not a guarantee of terrain compatibility
+with modpacks, other Minecraft versions, other loaders, or graphics hardware.
 
 ### Known limitations
 
-- FarHorizon has startup entrypoints and unconnected terrain-height generation
-  primitives. Runtime terrain generation, LoD rendering, network
-  synchronization, sparse edit storage, cache persistence, configuration, and
-  performance features are not implemented.
+- FarHorizon has startup entrypoints and a singleplayer base-height sampling
+  proof of concept. LoD rendering, network synchronization, sparse edit
+  storage, cache persistence, configuration, and performance features are not
+  implemented.
 - No gameplay or rendering behavior is currently provided.
 - Fabric API is required for server lifecycle events; no other mod dependency
   is currently required.
@@ -112,9 +113,10 @@ versions, other loaders, or graphics hardware.
   no login handshake or network protocol is wired up yet. The cache schema
   version is defined, but no persistent horizon cache exists.
 - Tests cover terrain-grid sampling, registry membership, protocol negotiation,
-  and generation-input comparison. Terrain generation against a running world,
-  full modpack compatibility, registry value semantics, extraction of generator
-  settings/seed identity, and runtime synchronization remain unverified.
+  and generation-input comparison. Repeated in-world determinism, vanilla
+  runtime behavior, full modpack compatibility, registry value semantics,
+  extraction of generator settings/seed identity, and runtime synchronization
+  remain unverified.
 
 ## Protocol and cache compatibility policy
 
@@ -479,19 +481,31 @@ rejected; coordinate and serialization tests pass.
   `WORLD_SURFACE_WG` heightmap for base-terrain sampling.
 - [x] Test repeatability, sample ordering, bounds, and rejection before invoking
   the sampler for invalid requests.
-- [ ] Connect generation to a safe client-side request lifecycle and verify
-  samples against a running vanilla world.
+- [x] Add `/farhorizon sample` for integrated singleplayer: sample 64 columns
+  off-thread and report the base-height range and deterministic fingerprint.
+- [x] Run the command once in a modded 26.3 client with 272 mods loaded; it
+  returned 64 Overworld samples at origin `(497, 200)`, height range `63..151`,
+  fingerprint prefix `e8c89ffdda73`.
+- [ ] Repeat at the same player position and verify that the fingerprint is
+  unchanged; verify behavior in a vanilla world.
 
 This proof of concept samples base terrain heights only; it does not include
-carvers, surface features, structures, or rendered meshes. It is not yet called
-from a runtime entrypoint. Phase 2.2 must provide bounded background execution
-before runtime sampling is enabled, so generation never runs on a render or
-server tick thread. Modded generator behavior remains unverified.
+carvers, surface features, structures, or rendered meshes. The command is
+limited to integrated singleplayer because seed and generator negotiation are
+not implemented for multiplayer. It accepts noise-based generators only, does
+not load or save chunks, and runs at most one bounded 8×8 sample request at a
+time. Run `/farhorizon sample` from singleplayer chat; it samples 8×8 points at
+16-block spacing, starting 128 blocks east of the player. Its single worker is
+the minimum needed to keep generation off the render and server tick threads;
+Phase 2.2 will extend this into the general worker lifecycle. Modded generator
+behavior is not generally verified; the single modded run is only a smoke test.
 
 **2.2 Worker lifecycle**
 
-- Add bounded workers, cancellation, priority, and error reporting.
-- Keep generation away from render and server tick threads.
+- Extend the proof-of-concept worker with priority scheduling and more complete
+  cancellation and failure handling.
+- Test queue bounds, cancellation, and worker shutdown.
+- Keep all generation away from render and server tick threads.
 
 **2.3 Basic rendering**
 
