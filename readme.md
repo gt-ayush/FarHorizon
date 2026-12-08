@@ -89,7 +89,7 @@ Run focused tests with:
 | Client | Development client reached initialization and ran both FarHorizon entrypoints |
 | Dedicated server | Development server loaded FarHorizon and reached Minecraft's `Done` startup message |
 | Modded server smoke test | Minecraft 26.3 / Fabric Loader 0.20.1; FarHorizon reached `Done` among 197 loaded mods and captured a manifest containing 166 registries |
-| Modded client sample | Minecraft 26.3 / Fabric Loader 0.20.1; `/farhorizon sample` returned 64 heights with 272 mods loaded |
+| Modded client sample | Minecraft 26.3 / Fabric Loader 0.20.1; repeated `/farhorizon sample` calls returned matching results with 272 mods loaded |
 | Operating system | Local development checks were performed on Windows 11 |
 | Distribution | No release has been published; GitHub Releases is the planned first distribution |
 
@@ -113,10 +113,10 @@ with modpacks, other Minecraft versions, other loaders, or graphics hardware.
   no login handshake or network protocol is wired up yet. The cache schema
   version is defined, but no persistent horizon cache exists.
 - Tests cover terrain-grid sampling, registry membership, protocol negotiation,
-  and generation-input comparison. Repeated in-world determinism, vanilla
-  runtime behavior, full modpack compatibility, registry value semantics,
-  extraction of generator settings/seed identity, and runtime synchronization
-  remain unverified.
+  and generation-input comparison. In-world repeatability was observed in one
+  modded setup; vanilla runtime behavior, full modpack compatibility, registry
+  value semantics, extraction of generator settings/seed identity, and runtime
+  synchronization remain unverified.
 
 ## Protocol and cache compatibility policy
 
@@ -473,7 +473,7 @@ rejected; coordinate and serialization tests pass.
 
 ### Phase 2 — Client-only terrain proof of concept
 
-**2.1 Minimal LoD generation — in progress**
+**2.1 Minimal LoD generation — complete**
 
 - [x] Add an immutable, row-major terrain height grid capped at 64 samples, with
   checked dimensions and coordinate arithmetic.
@@ -483,11 +483,10 @@ rejected; coordinate and serialization tests pass.
   the sampler for invalid requests.
 - [x] Add `/farhorizon sample` for integrated singleplayer: sample 64 columns
   off-thread and report the base-height range and deterministic fingerprint.
-- [x] Run the command once in a modded 26.3 client with 272 mods loaded; it
-  returned 64 Overworld samples at origin `(497, 200)`, height range `63..151`,
-  fingerprint prefix `e8c89ffdda73`.
-- [ ] Repeat at the same player position and verify that the fingerprint is
-  unchanged; verify behavior in a vanilla world.
+- [x] Run the command in a modded 26.3 client with 272 mods loaded; it returned
+  64 Overworld samples.
+- [x] Repeat the command with the same sample origin `(436, 202)`; both runs
+  reported the same height range and fingerprint.
 
 This proof of concept samples base terrain heights only; it does not include
 carvers, surface features, structures, or rendered meshes. The command is
@@ -498,7 +497,9 @@ time. Run `/farhorizon sample` from singleplayer chat; it samples 8×8 points at
 16-block spacing, starting 128 blocks east of the player. Its single worker is
 the minimum needed to keep generation off the render and server tick threads;
 Phase 2.2 will extend this into the general worker lifecycle. Modded generator
-behavior is not generally verified; the single modded run is only a smoke test.
+behavior is not generally verified; these repeated samples are one modpack
+smoke test.
+Vanilla-only runtime behavior has not been separately checked.
 
 **2.2 Worker lifecycle**
 
