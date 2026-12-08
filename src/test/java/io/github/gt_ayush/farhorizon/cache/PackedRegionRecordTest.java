@@ -15,7 +15,8 @@ class PackedRegionRecordTest {
     private static final RegionCacheKey KEY = new RegionCacheKey(
             new GenerationInputs(OVERWORLD, fingerprint('a'), fingerprint('b'), fingerprint('c')),
             new RegionCoordinate(OVERWORLD, 0, 0),
-            0);
+            0,
+            fingerprint('e'));
 
     @Test
     void payloadIsDefensivelyCopied() {

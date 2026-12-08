@@ -14,6 +14,7 @@ class RegionCacheKeyTest {
     private static final Identifier NETHER = Identifier.parse("minecraft:the_nether");
     private static final GenerationInputs INPUTS =
             new GenerationInputs(OVERWORLD, fingerprint('a'), fingerprint('b'), fingerprint('c'));
+    private static final String PROFILE = fingerprint('e');
 
     @Test
     void fingerprintIsDeterministicAndIncludesEveryGenerationIdentity() {
@@ -34,6 +35,8 @@ class RegionCacheKeyTest {
                 base.region(), 3).fingerprint());
         assertNotEquals(base.fingerprint(), key(INPUTS, new RegionCoordinate(OVERWORLD, -1, 4), 3).fingerprint());
         assertNotEquals(base.fingerprint(), key(INPUTS, base.region(), 4).fingerprint());
+        assertNotEquals(base.fingerprint(), new RegionCacheKey(
+                INPUTS, base.region(), 3, fingerprint('f')).fingerprint());
     }
 
     @Test
@@ -45,7 +48,7 @@ class RegionCacheKeyTest {
     }
 
     private static RegionCacheKey key(GenerationInputs inputs, RegionCoordinate region, int lodLevel) {
-        return new RegionCacheKey(inputs, region, lodLevel);
+        return new RegionCacheKey(inputs, region, lodLevel, PROFILE);
     }
 
     private static String fingerprint(char character) {

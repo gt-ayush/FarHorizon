@@ -545,31 +545,35 @@ LoD data; missing/failed regions do not crash the game.
 
 - [x] Define immutable packed region records and region cache identities.
 - [x] Include dimension, seed, registry, generator-settings fingerprints,
-  region coordinates, and LoD in the cache-key fingerprint. Keep the key
-  encoding and generation-algorithm versions explicit and independent of the
-  cache schema version.
+  region coordinates, LoD, and the exact generation-profile fingerprint in
+  the cache-key fingerprint. Keep the key encoding and generation-algorithm
+  versions explicit and independent of the cache schema version.
 - [x] Define schema-version classification. Schema 1 is the first format, so
   no older format is migrated; invalid and unsupported versions are rejected.
   Storage code must preserve the existing cache on rejection. Add migrations
   only as explicit, tested steps before replacing stored data.
 
-**3.2 Cache read/write — file store implemented; generation integration pending**
+**3.2 Cache read/write — implementation complete; live restart check pending**
 
-- [x] Add cache-first `getOrGenerate` lookup and write operations using one
-  file per region key.
+- [x] Connect `/farhorizon sample` to cache-first `getOrGenerate` lookup and
+  write operations using one file per region key.
+- [x] Include a hash of the seed, registry manifest, encoded noise settings,
+  Minecraft version, installed mod versions, sample coordinates, grid shape,
+  and dimension in the cache identity.
+- [x] Serialize and validate cached height-grid dimensions and sample layout.
 - [x] Bound packed payloads to 16 MiB, validate the schema and key identity,
   and verify a SHA-256 checksum before returning cached bytes.
 - [x] Write to a temporary file in the cache directory and atomically replace
   the region file; reads ignore incomplete temporary files.
-- [x] Report corrupt entries per region without changing them or blocking
-  unrelated lookups; a successfully regenerated record can replace that file.
-- [ ] Connect the store to region generation once it emits region-aligned
-  records with complete generation identity. The current `/farhorizon sample`
-  command produces preview-only grids and is intentionally not cached.
+- [x] Report corrupt entries per region, regenerate and replace only that
+  entry, and leave unsupported schema or payload formats untouched.
+- [ ] Run the client twice at the same sample position, including after a
+  restart, and confirm the second request reports `cache hit`.
 
-The store takes its cache directory from its caller; selecting a default game
-directory and wiring it into the generation path remain pending. The store is
-synchronous, so callers must use it off client/server tick and render threads.
+The client uses `<game directory>/farhorizon/cache`. Its current cache artifact
+is the preview command's exact 8×8 height grid, not a complete horizon-region
+mesh. The cache and terrain generation run on the sampler worker, not on the
+client/server tick or render thread.
 
 **3.3 Retention controls**
 

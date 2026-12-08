@@ -1,8 +1,23 @@
 package io.github.gt_ayush.farhorizon.terrain;
 
+import com.google.gson.JsonElement;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.serialization.JsonOps;
 import io.github.gt_ayush.farhorizon.FarHorizon;
+import io.github.gt_ayush.farhorizon.cache.PackedRegionRecord;
+import io.github.gt_ayush.farhorizon.cache.RegionCacheKey;
+import io.github.gt_ayush.farhorizon.cache.RegionFileCache;
+import io.github.gt_ayush.farhorizon.coordinate.ChunkCoordinate;
+import io.github.gt_ayush.farhorizon.protocol.CacheSchema;
+import io.github.gt_ayush.farhorizon.protocol.GenerationInputs;
+import io.github.gt_ayush.farhorizon.registry.RegistryManifest;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -16,12 +31,16 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -37,11 +56,15 @@ public final class TerrainSamplingCommand {
     private static final int GRID_WIDTH = 8;
     private static final int GRID_DEPTH = 8;
     private static final int SAMPLE_SPACING_BLOCKS = 16;
+    private static final int SAMPLE_LOD_LEVEL = 0;
+    private static final int SAMPLE_PROFILE_VERSION = 1;
     private static final int EAST_OFFSET_BLOCKS = 128;
     private static final int INTERACTIVE_PRIORITY = 100;
+    private static final RegionFileCache TERRAIN_CACHE = new RegionFileCache(
+            FabricLoader.getInstance().getGameDir().resolve("farhorizon").resolve("cache"));
     private static final PriorityTaskExecutor WORKERS =
             new PriorityTaskExecutor(1, 8, "FarHorizon-terrain-sampler");
-    private static final Set<Future<TerrainHeightGrid>> ACTIVE_TASKS =
+    private static final Set<Future<TerrainSamplingResult>> ACTIVE_TASKS =
             ConcurrentHashMap.newKeySet();
 
     private TerrainSamplingCommand() {
@@ -101,9 +124,9 @@ public final class TerrainSamplingCommand {
         int height = serverLevel.getHeight();
         long seed = serverLevel.getSeed();
         RegistryAccess registryAccess = serverLevel.registryAccess();
-        NoiseGeneratorSettings settings = noiseGenerator.generatorSettings().value();
+        Holder<NoiseGeneratorSettings> settings = noiseGenerator.generatorSettings();
 
-        Callable<TerrainHeightGrid> task = createTask(
+        Callable<TerrainSamplingResult> task = createTask(
                 dimension,
                 originX,
                 originZ,
@@ -114,7 +137,7 @@ public final class TerrainSamplingCommand {
                 noiseGenerator,
                 settings);
 
-        Future<TerrainHeightGrid> submittedTask;
+        Future<TerrainSamplingResult> submittedTask;
         try {
             synchronized (ACTIVE_TASKS) {
                 submittedTask = WORKERS.submit(
@@ -135,7 +158,7 @@ public final class TerrainSamplingCommand {
         return 1;
     }
 
-    private static Callable<TerrainHeightGrid> createTask(
+    private static Callable<TerrainSamplingResult> createTask(
             Identifier dimension,
             int originX,
             int originZ,
@@ -144,23 +167,220 @@ public final class TerrainSamplingCommand {
             long seed,
             RegistryAccess registryAccess,
             NoiseBasedChunkGenerator generator,
-            NoiseGeneratorSettings settings) {
+            Holder<NoiseGeneratorSettings> settings) {
         return () -> {
-            RandomState randomState = RandomState.create(
-                    registryAccess.lookupOrThrow(Registries.NOISE), seed, settings);
-            MinecraftBaseHeightSampler sampler = new MinecraftBaseHeightSampler(
-                    generator,
-                    LevelHeightAccessor.create(minY, height),
-                    randomState);
-            return TerrainHeightGenerator.generate(
+            GenerationInputs generationInputs = new GenerationInputs(
                     dimension,
-                    originX,
-                    originZ,
-                    GRID_WIDTH,
-                    GRID_DEPTH,
-                    SAMPLE_SPACING_BLOCKS,
-                    sampler);
+                    fingerprintSeed(seed),
+                    RegistryManifest.capture(registryAccess).fingerprint(),
+                    fingerprintGeneratorSettings(registryAccess, settings));
+            String profileFingerprint = fingerprintSampleProfile(
+                    originX, originZ, minY, height);
+            RegionCacheKey key = new RegionCacheKey(
+                    generationInputs,
+                    ChunkCoordinate.fromBlockCoordinates(dimension, originX, originZ).region(),
+                    SAMPLE_LOD_LEVEL,
+                    profileFingerprint);
+
+            RegionFileCache.ReadThroughResult cached;
+            try {
+                cached = TERRAIN_CACHE.getOrGenerate(
+                        key,
+                        () -> new PackedRegionRecord(
+                                CacheSchema.CURRENT_VERSION,
+                                key,
+                                TerrainHeightGridCodec.encode(generateGrid(
+                                        dimension,
+                                        originX,
+                                        originZ,
+                                        minY,
+                                        height,
+                                        seed,
+                                        registryAccess,
+                                        generator,
+                                        settings))));
+            } catch (RegionFileCache.CorruptRegionException exception) {
+                return regenerateAndReplace(
+                        key,
+                        dimension,
+                        originX,
+                        originZ,
+                        minY,
+                        height,
+                        seed,
+                        registryAccess,
+                        generator,
+                        settings,
+                        exception.getCause().getMessage());
+            }
+
+            try {
+                TerrainHeightGrid grid = decodeCachedGrid(
+                        cached.record(), dimension, originX, originZ);
+                return new TerrainSamplingResult(grid, cached.cacheHit());
+            } catch (TerrainHeightGridCodec.UnsupportedFormatException exception) {
+                throw exception;
+            } catch (IOException exception) {
+                if (!cached.cacheHit()) {
+                    throw exception;
+                }
+                return regenerateAndReplace(
+                        key,
+                        dimension,
+                        originX,
+                        originZ,
+                        minY,
+                        height,
+                        seed,
+                        registryAccess,
+                        generator,
+                        settings,
+                        exception.getMessage());
+            }
         };
+    }
+
+    private static TerrainHeightGrid generateGrid(
+            Identifier dimension,
+            int originX,
+            int originZ,
+            int minY,
+            int height,
+            long seed,
+            RegistryAccess registryAccess,
+            NoiseBasedChunkGenerator generator,
+            Holder<NoiseGeneratorSettings> settings) {
+        RandomState randomState = RandomState.create(
+                registryAccess.lookupOrThrow(Registries.NOISE), seed, settings.value());
+        MinecraftBaseHeightSampler sampler = new MinecraftBaseHeightSampler(
+                generator,
+                LevelHeightAccessor.create(minY, height),
+                randomState);
+        return TerrainHeightGenerator.generate(
+                dimension,
+                originX,
+                originZ,
+                GRID_WIDTH,
+                GRID_DEPTH,
+                SAMPLE_SPACING_BLOCKS,
+                sampler);
+    }
+
+    private static TerrainSamplingResult regenerateAndReplace(
+            RegionCacheKey key,
+            Identifier dimension,
+            int originX,
+            int originZ,
+            int minY,
+            int height,
+            long seed,
+            RegistryAccess registryAccess,
+            NoiseBasedChunkGenerator generator,
+            Holder<NoiseGeneratorSettings> settings,
+            String reason) throws IOException {
+        LOGGER.warn("Corrupt terrain cache entry for {} region ({}, {}): {}; regenerating",
+                dimension, key.region().x(), key.region().z(), reason);
+        TerrainHeightGrid grid = generateGrid(
+                dimension,
+                originX,
+                originZ,
+                minY,
+                height,
+                seed,
+                registryAccess,
+                generator,
+                settings);
+        TERRAIN_CACHE.write(new PackedRegionRecord(
+                CacheSchema.CURRENT_VERSION, key, TerrainHeightGridCodec.encode(grid)));
+        return new TerrainSamplingResult(grid, false);
+    }
+
+    private static TerrainHeightGrid decodeCachedGrid(
+            PackedRegionRecord record,
+            Identifier dimension,
+            int originX,
+            int originZ) throws IOException {
+        TerrainHeightGrid grid = TerrainHeightGridCodec.decode(record.packedPayload());
+        if (!grid.dimension().equals(dimension)
+                || grid.originX() != originX
+                || grid.originZ() != originZ
+                || grid.width() != GRID_WIDTH
+                || grid.depth() != GRID_DEPTH
+                || grid.spacingBlocks() != SAMPLE_SPACING_BLOCKS) {
+            throw new java.io.IOException("Cached terrain grid does not match the requested sample profile");
+        }
+        return grid;
+    }
+
+    private static String fingerprintSeed(long seed) {
+        return fingerprint("farhorizon:world-seed", ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
+    }
+
+    private static String fingerprintGeneratorSettings(
+            RegistryAccess registryAccess,
+            Holder<NoiseGeneratorSettings> settings) {
+        JsonElement encodedSettings = NoiseGeneratorSettings.DIRECT_CODEC
+                .encodeStart(RegistryOps.create(JsonOps.INSTANCE, registryAccess), settings.value())
+                .resultOrPartial(message -> LOGGER.error(
+                        "Could not encode world-generation settings for the terrain cache"))
+                .orElseThrow(() -> new IllegalStateException(
+                        "Could not fingerprint current world-generation settings"));
+
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateString(digest, "farhorizon:worldgen-settings");
+            updateString(digest, SharedConstants.getCurrentVersion().name());
+            updateString(digest, encodedSettings.toString());
+            List<String> modVersions = FabricLoader.getInstance().getAllMods().stream()
+                    .map(mod -> mod.getMetadata().getId() + "@"
+                            + mod.getMetadata().getVersion().getFriendlyString())
+                    .sorted()
+                    .toList();
+            updateInt(digest, modVersions.size());
+            modVersions.forEach(version -> updateString(digest, version));
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("The Java runtime does not provide SHA-256", exception);
+        }
+    }
+
+    private static String fingerprintSampleProfile(int originX, int originZ, int minY, int height) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateString(digest, "farhorizon:terrain-sample-profile");
+            updateInt(digest, SAMPLE_PROFILE_VERSION);
+            updateInt(digest, originX);
+            updateInt(digest, originZ);
+            updateInt(digest, GRID_WIDTH);
+            updateInt(digest, GRID_DEPTH);
+            updateInt(digest, SAMPLE_SPACING_BLOCKS);
+            updateInt(digest, minY);
+            updateInt(digest, height);
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("The Java runtime does not provide SHA-256", exception);
+        }
+    }
+
+    private static String fingerprint(String domain, byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateString(digest, domain);
+            digest.update(bytes);
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("The Java runtime does not provide SHA-256", exception);
+        }
+    }
+
+    private static void updateString(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        updateInt(digest, bytes.length);
+        digest.update(bytes);
+    }
+
+    private static void updateInt(MessageDigest digest, int value) {
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value).array());
     }
 
     private static void completeTask(
@@ -168,16 +388,16 @@ public final class TerrainSamplingCommand {
             ClientLevel clientLevel,
             FabricClientCommandSource source,
             Identifier dimension,
-            Future<TerrainHeightGrid> task) {
+            Future<TerrainSamplingResult> task) {
         synchronized (ACTIVE_TASKS) {
             ACTIVE_TASKS.remove(task);
         }
         try {
-            TerrainHeightGrid grid = task.get();
+            TerrainSamplingResult result = task.get();
             client.execute(() -> {
                 if (client.level == clientLevel && client.player != null) {
-                    TerrainMeshRenderer.show(grid);
-                    source.sendFeedback(Component.literal(formatResult(grid)));
+                    TerrainMeshRenderer.show(result.grid());
+                    source.sendFeedback(Component.literal(formatResult(result)));
                 }
             });
         } catch (CancellationException exception) {
@@ -192,7 +412,8 @@ public final class TerrainSamplingCommand {
         }
     }
 
-    private static String formatResult(TerrainHeightGrid grid) {
+    private static String formatResult(TerrainSamplingResult result) {
+        TerrainHeightGrid grid = result.grid();
         int minimumHeight = Integer.MAX_VALUE;
         int maximumHeight = Integer.MIN_VALUE;
         for (int height : grid.heights()) {
@@ -202,6 +423,7 @@ public final class TerrainSamplingCommand {
         return "Sampled " + grid.heights().size() + " base columns in "
                 + grid.dimension() + " from (" + grid.originX() + ", " + grid.originZ()
                 + "); height range " + minimumHeight + ".." + maximumHeight
+                + (result.cacheHit() ? "; cache hit" : "; generated and cached")
                 + "; fingerprint " + grid.fingerprint().substring(0, 12)
                 + "; preview mesh prepared";
     }
@@ -217,7 +439,7 @@ public final class TerrainSamplingCommand {
     }
 
     private static void cancelActiveTasks() {
-        List<Future<TerrainHeightGrid>> tasks;
+        List<Future<TerrainSamplingResult>> tasks;
         synchronized (ACTIVE_TASKS) {
             tasks = new ArrayList<>(ACTIVE_TASKS);
             ACTIVE_TASKS.clear();
@@ -227,5 +449,8 @@ public final class TerrainSamplingCommand {
 
     private static void stopWorkers() {
         WORKERS.shutdownNow();
+    }
+
+    private record TerrainSamplingResult(TerrainHeightGrid grid, boolean cacheHit) {
     }
 }

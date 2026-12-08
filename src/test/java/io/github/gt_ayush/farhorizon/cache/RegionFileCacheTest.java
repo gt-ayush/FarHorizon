@@ -50,19 +50,23 @@ class RegionFileCacheTest {
         store.write(cachedRecord);
         AtomicInteger cachedGeneratorCalls = new AtomicInteger();
 
-        assertEquals(cachedRecord, store.getOrGenerate(cachedKey, () -> {
+        RegionFileCache.ReadThroughResult cachedResult = store.getOrGenerate(cachedKey, () -> {
             cachedGeneratorCalls.incrementAndGet();
             return record(cachedKey, (byte) 9);
-        }));
+        });
+        assertEquals(cachedRecord, cachedResult.record());
+        assertTrue(cachedResult.cacheHit());
         assertEquals(0, cachedGeneratorCalls.get());
 
         RegionCacheKey missingKey = key(1);
         PackedRegionRecord generatedRecord = record(missingKey, (byte) 2);
         AtomicInteger missGeneratorCalls = new AtomicInteger();
-        assertEquals(generatedRecord, store.getOrGenerate(missingKey, () -> {
+        RegionFileCache.ReadThroughResult generatedResult = store.getOrGenerate(missingKey, () -> {
             missGeneratorCalls.incrementAndGet();
             return generatedRecord;
-        }));
+        });
+        assertEquals(generatedRecord, generatedResult.record());
+        assertFalse(generatedResult.cacheHit());
         assertEquals(1, missGeneratorCalls.get());
         assertEquals(Optional.of(generatedRecord), store.lookup(missingKey));
     }
@@ -163,7 +167,11 @@ class RegionFileCacheTest {
     }
 
     private static RegionCacheKey key(int regionX) {
-        return new RegionCacheKey(INPUTS, new RegionCoordinate(OVERWORLD, regionX, 0), 0);
+        return new RegionCacheKey(
+                INPUTS,
+                new RegionCoordinate(OVERWORLD, regionX, 0),
+                0,
+                fingerprint('e'));
     }
 
     private static PackedRegionRecord record(RegionCacheKey key, byte value) {

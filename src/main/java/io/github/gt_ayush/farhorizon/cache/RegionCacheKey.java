@@ -9,8 +9,12 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
-public record RegionCacheKey(GenerationInputs generationInputs, RegionCoordinate region, int lodLevel) {
-    public static final int KEY_FORMAT_VERSION = 1;
+public record RegionCacheKey(
+        GenerationInputs generationInputs,
+        RegionCoordinate region,
+        int lodLevel,
+        String generationProfileFingerprint) {
+    public static final int KEY_FORMAT_VERSION = 2;
     public static final int GENERATION_ALGORITHM_VERSION = 1;
 
     private static final String HASH_DOMAIN = "farhorizon:region-cache-key";
@@ -24,6 +28,7 @@ public record RegionCacheKey(GenerationInputs generationInputs, RegionCoordinate
         if (lodLevel < 0) {
             throw new IllegalArgumentException("LoD level must not be negative");
         }
+        requireSha256Fingerprint(generationProfileFingerprint, "generationProfileFingerprint");
     }
 
     public String fingerprint() {
@@ -40,6 +45,7 @@ public record RegionCacheKey(GenerationInputs generationInputs, RegionCoordinate
             updateInt(digest, region.x());
             updateInt(digest, region.z());
             updateInt(digest, lodLevel);
+            updateString(digest, generationProfileFingerprint);
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("The Java runtime does not provide SHA-256", exception);
@@ -54,5 +60,18 @@ public record RegionCacheKey(GenerationInputs generationInputs, RegionCoordinate
 
     private static void updateInt(MessageDigest digest, int value) {
         digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value).array());
+    }
+
+    private static void requireSha256Fingerprint(String value, String fieldName) {
+        Objects.requireNonNull(value, fieldName);
+        if (value.length() != 64) {
+            throw new IllegalArgumentException(fieldName + " must be a lowercase SHA-256 fingerprint");
+        }
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'))) {
+                throw new IllegalArgumentException(fieldName + " must be a lowercase SHA-256 fingerprint");
+            }
+        }
     }
 }

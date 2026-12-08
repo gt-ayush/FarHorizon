@@ -19,7 +19,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 public final class RegionFileCache {
-    static final int FILE_MAGIC = 0x46485231;
+    static final int FILE_MAGIC = 0x46485200;
     static final int FINGERPRINT_BYTES = 32;
     static final int CHECKSUM_BYTES = 32;
     public static final int MAX_PACKED_PAYLOAD_BYTES = 16 * 1024 * 1024;
@@ -46,7 +46,7 @@ public final class RegionFileCache {
         }
     }
 
-    public PackedRegionRecord getOrGenerate(
+    public ReadThroughResult getOrGenerate(
             RegionCacheKey key,
             Supplier<PackedRegionRecord> generator) throws IOException {
         Objects.requireNonNull(key, "key");
@@ -54,7 +54,7 @@ public final class RegionFileCache {
 
         Optional<PackedRegionRecord> cached = lookup(key);
         if (cached.isPresent()) {
-            return cached.get();
+            return new ReadThroughResult(cached.get(), true);
         }
 
         PackedRegionRecord generated = Objects.requireNonNull(
@@ -63,7 +63,7 @@ public final class RegionFileCache {
             throw new IllegalArgumentException("Generated region record does not match the requested cache key");
         }
         write(generated);
-        return generated;
+        return new ReadThroughResult(generated, false);
     }
 
     public void write(PackedRegionRecord record) throws IOException {
@@ -107,14 +107,13 @@ public final class RegionFileCache {
             throws IOException {
         try {
             int magic = input.readInt();
-            if (magic != FILE_MAGIC) {
-                throw new MalformedRegionRecordException("Invalid region record marker");
-            }
-
             int schemaVersion = input.readInt();
             CacheSchema.VersionStatus schemaStatus = CacheSchema.classifyVersion(schemaVersion);
             if (schemaStatus != CacheSchema.VersionStatus.CURRENT) {
                 throw new UnsupportedSchemaException(schemaVersion, schemaStatus);
+            }
+            if (magic != FILE_MAGIC) {
+                throw new MalformedRegionRecordException("Invalid region record marker");
             }
 
             byte[] storedFingerprint = new byte[FINGERPRINT_BYTES];
@@ -177,7 +176,7 @@ public final class RegionFileCache {
         private final Path path;
 
         private CorruptRegionException(RegionCacheKey key, Path path, IOException cause) {
-            super("Corrupt region cache entry for " + key.fingerprint() + " at " + path, cause);
+            super("Corrupt region cache entry", cause);
             this.key = key;
             this.path = path;
         }
@@ -207,6 +206,12 @@ public final class RegionFileCache {
 
         public CacheSchema.VersionStatus status() {
             return status;
+        }
+    }
+
+    public record ReadThroughResult(PackedRegionRecord record, boolean cacheHit) {
+        public ReadThroughResult {
+            Objects.requireNonNull(record, "record");
         }
     }
 
