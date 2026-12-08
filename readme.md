@@ -69,6 +69,81 @@ before running a server. Generated Gradle files, build output, and development
 run data are ignored by Git. The build currently uses only Fabric Loader; no
 horizon functionality or Fabric API integration is implemented yet.
 
+## Current compatibility and limitations
+
+### Target and verified environment
+
+| Area | Current status |
+| --- | --- |
+| Minecraft | 26.3 is the only declared target |
+| Loader | Fabric Loader 0.20.1 was used for verification; metadata requires 0.20.1 or newer |
+| Java | Java 25 is required; build and launch were verified using Temurin 25.0.5.1 |
+| Build | Gradle 9.8.2 and Fabric Loom 1.19.7; `clean build` succeeds |
+| Client | Development client reached initialization and ran both FarHorizon entrypoints |
+| Dedicated server | Development server loaded FarHorizon and reached Minecraft's `Done` startup message |
+| Operating system | The development checks above were performed on Windows 11 |
+| Distribution | No release has been published; GitHub Releases is the planned first distribution |
+
+These checks verify the minimal scaffold only. They are not a guarantee of
+compatibility with modpacks, other Minecraft versions, other loaders, or
+graphics hardware.
+
+### Known limitations
+
+- FarHorizon currently has startup entrypoints only. Terrain generation, LoD
+  rendering, network synchronization, sparse edit storage, cache persistence,
+  configuration, and performance features are not implemented.
+- No gameplay or rendering behavior is currently provided.
+- No Fabric API or third-party mod dependency is currently required.
+- Modded registry/world-generation compatibility has not been tested or
+  promised.
+- Protocol and cache rules below are design policy only; no wire protocol or
+  persistent horizon cache exists yet.
+- There are no feature tests yet; Gradle reports `test NO-SOURCE`.
+
+## Protocol and cache compatibility policy
+
+The network protocol and local cache have independent version numbers. Neither
+version is inferred from the Minecraft, Fabric Loader, Gradle, or mod version.
+The policies below take effect when the corresponding subsystem is implemented.
+
+### Network protocol
+
+- The first implemented protocol starts at **version 1.0**. Handshake messages
+  carry an explicit protocol major and minor version.
+- A breaking packet-layout or semantic change increments the major version.
+  Peers with different major versions must reject horizon synchronization
+  clearly; they must not guess at compatibility or silently reinterpret data.
+- Backward-compatible optional fields or features increment the minor version.
+  Peers negotiate the highest mutually supported minor version within the same
+  major and advertise optional capabilities explicitly.
+- A peer must not use a capability that the other peer did not negotiate.
+  Unknown required capabilities or malformed/unsupported messages are rejected
+  with an actionable diagnostic.
+- Per-region revisions and registry manifests are separate from protocol
+  versioning. A protocol match alone does not establish world-generation
+  compatibility.
+- Development builds may change the protocol before a release, but released
+  version numbers are never reused for different wire behavior.
+
+### Local cache schema
+
+- The first persistent horizon cache starts at **schema version 1**, stored
+  explicitly in its cache metadata/header.
+- Cache schema versions are independent of protocol and mod versions. Cache
+  identity also includes the dimension, seed identity, registry fingerprint,
+  generator configuration, and LoD inputs that affect generated data.
+- Any incompatible on-disk representation change increments the schema
+  version. A compatible change may retain the version only when old data can
+  be read and written without changing its meaning.
+- Older schemas are migrated only by an explicit, tested migration. A failed
+  migration must leave the original data untouched.
+- Unknown newer schemas are not opened for writing. If a schema cannot be
+  migrated, report the issue and offer a deliberate cache rebuild; never
+  silently delete user data.
+- Changes to generation inputs invalidate affected cache entries even when the
+  storage schema itself has not changed.
+
 ## Non-goals
 
 - Replacing Minecraft's normal chunk storage or claiming that distant
@@ -310,10 +385,14 @@ optimizations before the correctness and compatibility foundations are proven.
   entrypoint-only scaffold. Revisit these when there is feature behavior to
   validate.
 
-**0.3 Establish contribution and compatibility policy**
+**0.3 Establish contribution and compatibility policy — complete**
 
-- Document supported environment and known limitations.
-- Define how protocol versions and cache schema versions will evolve.
+- Documented the verified Minecraft/Fabric/Java/build environment and the
+  current feature and compatibility limitations.
+- Defined independent network protocol and cache schema versioning rules,
+  rejection behavior, migration expectations, and cache invalidation policy.
+- Added contributor guidance for third-party code and license review in
+  [`agents.md`](./agents.md).
 
 **Exit criteria:** clean build and development client/server launch work from
 documented commands. No horizon features are claimed as implemented.
