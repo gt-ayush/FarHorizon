@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "farhorizon",
+  "version": "${version}",
+  "name": "FarHorizon",
+  "description": "A planned distant-terrain horizon mod for Minecraft.",
+  "authors": [
+    "FarHorizon contributors"
+  ],
+  "contact": {
+    "sources": "https://github.com/gt-ayush/FarHorizon",
+    "issues": "https://github.com/gt-ayush/FarHorizon/issues"
+  },
+  "license": "GPL-3.0-only",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "io.github.gt_ayush.farhorizon.FarHorizon"
+    ],
+    "client": [
+      "io.github.gt_ayush.farhorizon.FarHorizonClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25"
+  }
+}

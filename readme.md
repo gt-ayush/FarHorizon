@@ -6,9 +6,10 @@ client-side terrain generation and caching with server-provided edits and
 structures, so the horizon can stay visually useful without asking the server
 to keep every distant full-resolution chunk loaded.
 
-> **Project status: planning / early development.** This repository currently
-> contains project documentation only. The architecture and milestones below
-> describe the intended direction, not implemented or tested features.
+> **Project status: initial Fabric scaffold.** A minimal Minecraft 26.3 /
+> Fabric mod entrypoint and Gradle build are present; the clean build and
+> development client launch have been verified. Horizon generation,
+> synchronization, storage, and rendering remain planned features.
 
 ## Goals
 
@@ -22,6 +23,51 @@ to keep every distant full-resolution chunk loaded.
 - Cache generated horizon data locally and invalidate it when its inputs change.
 - Keep optional performance features independently configurable and safe to
   disable.
+
+## Development setup
+
+The initial target is Minecraft Java Edition 26.3 on Fabric and requires a
+Java 25 JDK to build and run. The Gradle wrapper downloads the pinned Gradle
+9.8.2 distribution and project dependencies on first use. The project currently
+pins Fabric Loader 0.20.1 and Fabric Loom 1.19.7.
+
+On Windows, build the mod with:
+
+```powershell
+.\gradlew.bat build
+```
+
+If a PowerShell terminal was already open when Java 25 was installed, it may
+still launch Gradle with its inherited Java 24 environment. Refresh that
+terminal before building:
+
+```powershell
+$env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+java -version
+.\gradlew.bat --stop
+.\gradlew.bat clean build
+```
+
+Confirm `java -version` reports Java 25. The Gradle Java toolchain selects the
+compiler, but Gradle and its plugins must themselves run on a supported JVM.
+
+Run the development client with:
+
+```powershell
+.\gradlew.bat runClient
+```
+
+Run the development dedicated server with:
+
+```powershell
+.\gradlew.bat runServer
+```
+
+The development server follows Minecraft's EULA; review and accept it yourself
+before running a server. Generated Gradle files, build output, and development
+run data are ignored by Git. The build currently uses only Fabric Loader; no
+horizon functionality or Fabric API integration is implemented yet.
 
 ## Non-goals
 
@@ -251,12 +297,18 @@ optimizations before the correctness and compatibility foundations are proven.
   needs build and runtime verification in Phase 0.2; no compatibility is
   claimed yet.
 
-**0.2 Create the smallest loadable project**
+**0.2 Create the smallest loadable project — in progress**
 
-- Add build files, mod metadata, source sets, and a minimal mod entry point.
-- Ensure a clean checkout can build and launch a development client/server.
-- Add formatting, static checks, and a test runner only as supported by the
-  selected toolchain.
+- [x] Add Gradle/Loom build files, Fabric metadata, split client/common source
+  sets, and minimal entrypoints.
+- [x] Build the mod with Gradle 9.8.2, Fabric Loom 1.19.7, Fabric Loader 0.20.1,
+  and Java 25.
+- [x] Launch the development client and confirm both mod entrypoints initialize.
+- [ ] Complete a dedicated-server startup after the server operator reviews and
+  accepts Minecraft's EULA; the test launch loaded FarHorizon, then stopped at
+  the expected `eula=false` gate.
+- [ ] Add formatting, static checks, or tests only when the project has code
+  that benefits from them; the current scaffold has no feature tests.
 
 **0.3 Establish contribution and compatibility policy**
 
