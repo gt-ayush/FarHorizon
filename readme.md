@@ -516,7 +516,7 @@ Vanilla-only runtime behavior has not been separately checked.
   and worker shutdown.
 - [x] Keep all terrain generation away from render and server tick threads.
 
-**2.3 Basic rendering — implemented; live check pending**
+**2.3 Basic rendering — complete**
 
 - [x] Convert adjacent height samples into a bounded quad surface mesh.
 - [x] Submit the preview through Fabric's client level-render event with
@@ -525,11 +525,16 @@ Vanilla-only runtime behavior has not been separately checked.
   FarHorizon preview when unavailable, leaving vanilla rendering untouched.
 - [x] Clear the preview when the client changes dimension or disconnects.
 - [x] Test mesh face count, sample ordering, and negative-coordinate placement.
-- [ ] Visually smoke-test the preview in a running client.
+- [x] Run the client with 272 mods and submit four terrain samples; all returned
+  `preview mesh prepared` without a FarHorizon render fallback warning or
+  crash in the supplied log.
+- [x] Confirm the preview was visible in the running client.
 
 The preview is a solid-color height surface, slightly offset to reduce
 z-fighting. It does not replace vanilla terrain, draw vertical sides, or use
-custom shaders. In-game rendering has not yet been verified.
+custom shaders. The supplied log reports Intel UHD Graphics with OpenGL 3.3
+and Iris shaders disabled; the user confirmed the preview was visible in this
+setup. This is a smoke test, not a general graphics compatibility guarantee.
 
 **Exit criteria:** repeat generation for the same inputs produces equivalent
 LoD data; missing/failed regions do not crash the game.
