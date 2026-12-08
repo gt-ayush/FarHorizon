@@ -465,12 +465,22 @@ rejected; coordinate and serialization tests pass.
 
 ### Phase 2 — Client-only terrain proof of concept
 
-**2.1 Minimal LoD generation**
+**2.1 Minimal LoD generation — in progress**
 
-- Generate a bounded set of distant terrain using the selected loader's
-  world-generation APIs.
-- Begin with a limited set of vanilla dimensions/features if modded generation
-  cannot yet be made deterministic.
+- [x] Add an immutable, row-major terrain height grid capped at 64 samples, with
+  checked dimensions and coordinate arithmetic.
+- [x] Adapt Minecraft's `ChunkGenerator.getBaseHeight` using the
+  `WORLD_SURFACE_WG` heightmap for base-terrain sampling.
+- [x] Test repeatability, sample ordering, bounds, and rejection before invoking
+  the sampler for invalid requests.
+- [ ] Connect generation to a safe client-side request lifecycle and verify
+  samples against a running vanilla world.
+
+This proof of concept samples base terrain heights only; it does not include
+carvers, surface features, structures, or rendered meshes. It is not yet called
+from a runtime entrypoint. Phase 2.2 must provide bounded background execution
+before runtime sampling is enabled, so generation never runs on a render or
+server tick thread. Modded generator behavior remains unverified.
 
 **2.2 Worker lifecycle**
 
