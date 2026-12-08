@@ -1,0 +1,443 @@
+# FarHorizon
+
+FarHorizon is a planned Minecraft mod project for rendering distant terrain at
+lower detail than nearby, normally loaded chunks. The design combines
+client-side terrain generation and caching with server-provided edits and
+structures, so the horizon can stay visually useful without asking the server
+to keep every distant full-resolution chunk loaded.
+
+> **Project status: planning / early development.** This repository currently
+> contains project documentation only. The architecture and milestones below
+> describe the intended direction, not implemented or tested features.
+
+## Goals
+
+- Extend the visible terrain horizon with progressively lower levels of detail
+  (LoD).
+- Keep ordinary Minecraft chunk loading authoritative near players.
+- Generate distant terrain on the client from the same world-generation inputs
+  as the server, where compatibility permits.
+- Synchronize relevant player edits and landmark information without
+  transmitting full distant chunks.
+- Cache generated horizon data locally and invalidate it when its inputs change.
+- Keep optional performance features independently configurable and safe to
+  disable.
+
+## Non-goals
+
+- Replacing Minecraft's normal chunk storage or claiming that distant
+  client-generated terrain is authoritative.
+- Guaranteeing secrecy of a world seed once a client has received enough data
+  to generate terrain from it.
+- Treating a client mod hash or mod-list check as proof that a client is
+  trustworthy or cheat-free.
+- Changing server simulation rules by default. Chunk scheduling, mob ticking,
+  physics limits, and adaptive budgets are later, opt-in work.
+- Promising compatibility with every mod, loader, Minecraft version, or GPU.
+
+## Planned architecture
+
+The design is organized into four layers. The first implementation should be
+smaller than this complete target: prove compatible terrain generation and
+rendering first, then add server synchronization and optimizations.
+
+### Layer 1 — Core, security, and sparse storage
+
+1. **HorizonCore**
+   - Shared coordinate, region, timestamp, delta, and protocol types.
+   - Registry discovery and compatibility manifests for blocks, biomes,
+     dimensions, and world-generation inputs.
+   - Session-scoped palette IDs for compact network encoding.
+   - Shared compression interfaces and bounded worker/pool ownership.
+   - Registry or generator incompatibility must disable generated LoD cleanly
+     rather than silently produce misleading terrain.
+
+2. **HorizonGuard**
+   - Login capability negotiation, protocol versioning, nonces, and session
+     authentication.
+   - Protect seed/session transport with an established authenticated key
+     exchange and authenticated encryption, using reviewed libraries and
+     standard protocols rather than custom cryptography.
+   - Keep sensitive seed material short-lived and out of logs, persistent
+     caches, and crash reports.
+   - A client-side hash check can detect accidental mismatch, but cannot prove
+     client integrity: a modified client can bypass local checks. Seed
+     encryption protects transport, not the seed after a client can use it.
+   - Surface filtering is a data-minimization feature, not a guarantee against
+     base discovery; only data needed for the horizon should be sent.
+
+3. **SparseEditStore**
+   - Store eligible world changes as position, state, timestamp, source, and
+     revision records, indexed by dimension and region.
+   - Distinguish player-caused edits from natural simulation and world
+     generation. Never prune confirmed player builds automatically.
+   - Make persistence and recovery behavior explicit. Sparse storage is an
+     additional synchronization index; it must not bypass or replace vanilla
+     world saves.
+   - Prune only eligible, unmodified records according to an administrator
+     configured policy; retain unlimited mode.
+
+4. **SnapshotManager**
+   - Snapshot sparse records and their revisions before bulk operations.
+   - Support dry-run previews and scoped rollback by dimension, region,
+     timestamp window, and source.
+   - Rollback must create a recoverable pre-operation snapshot, apply changes
+     in a deterministic order, and publish resulting cache invalidations.
+
+### Layer 2 — Server CPU, RAM, and tick management
+
+5. **WorldPressureController** (planned successor to ConeLoader /
+   AdaptiveBudget)
+   - Retain the normal chunk safety margin around players.
+   - Optionally prioritize forward travel when a player is moving quickly;
+     merge overlapping interest/ticket work where the loader API permits.
+   - Observe server pressure before changing optional budgets. Use conservative
+     limits, hysteresis, and administrator controls to avoid rapid oscillation.
+   - Do not unload chunks still required by vanilla gameplay.
+
+6. **SmartTick**
+   - Evaluate lower-frequency work for distant or occluded entities only where
+     the platform exposes safe hooks.
+   - Treat item/XP merging and mob AI throttling as separate, opt-in features.
+   - Preserve gameplay-critical ticking and make every changed rule
+     configurable.
+
+7. **PhysicsLimiter**
+   - Bound optional cascade work such as fluid and falling-block updates per
+     tick/region.
+   - Preserve vanilla behavior by default; any cap must have clear semantics
+     and be tested for correctness.
+   - Do not classify world-generation settling or natural simulation as a
+     player edit merely because an update occurred.
+
+### Layer 3 — Interest-based network bridge
+
+8. **NetCrunch**
+   - Encode states through the negotiated session palette and batch by region.
+   - Use bounded asynchronous compression; do not perform expensive work on the
+     main tick thread.
+   - Preserve packet ordering/revisions where needed and reject malformed or
+     oversized payloads.
+   - Skip only updates proven redundant; never drop correctness-critical
+     changes based on visual heuristics.
+
+9. **HorizonSync**
+   - Accept a client dimension, LoD radius, anchor, protocol version, and
+     last-seen region revision.
+   - Send only eligible, newer deltas inside the subscription.
+   - Batch updates and provide a resynchronization path after disconnect,
+     packet loss, or revision gaps.
+   - Apply a documented surface/visibility policy. A simple `skyLight == 0`
+     check is not sufficient to determine whether a change is relevant.
+
+10. **LandmarkSync**
+    - Publish compact structure descriptors with dimension, bounds, type/key,
+      and revision.
+    - Require registry/generator compatibility before using a descriptor to
+      alter generated geometry.
+    - Keep landmark correction separate from ordinary block-delta application.
+
+### Layer 4 — Client generation, cache, and rendering
+
+11. **SeedHorizon**
+    - Check the local cache before scheduling terrain generation.
+    - Generate only the stages required by the chosen LoD, using bounded
+      background workers and cancellation when regions leave priority.
+    - Include dimension, seed identity, registry fingerprint, generator
+      configuration, LoD, and region coordinates in cache identity.
+    - Overlay server-provided edits and compatible landmark data in a
+      deterministic order.
+    - Release temporary chunk/generation objects promptly; do not persist
+      raw generation objects as the cache format.
+
+12. **VoxyBridge / HorizonRenderer**
+    - Store packed LoD data and metadata in a local embedded database behind a
+      replaceable storage interface.
+    - Render visible LoD nodes and rebuild only dirty regions.
+    - Keep rendering capability separate from generation and networking.
+    - Detect graphics capabilities at runtime and provide a safe fallback
+      (disable distant rendering with an explanation if no supported path is
+      available).
+    - Enforce configurable disk limits, expiration, LRU eviction of unpinned
+      entries, and optional build-region pinning.
+
+## Data flow
+
+```text
+Login
+  -> negotiate protocol and registry compatibility
+  -> establish authenticated session (if server policy permits)
+  -> client subscribes to a dimension and LoD radius
+
+Server
+  -> normal Minecraft chunk handling remains authoritative nearby
+  -> eligible changes enter SparseEditStore
+  -> HorizonSync filters by subscription and revision
+  -> NetCrunch batches/compresses and sends deltas and landmark descriptors
+
+Client
+  -> check local LoD cache
+  -> generate missing compatible regions in background
+  -> apply landmarks and server deltas
+  -> save packed regions and update dirty render nodes
+  -> render through the best supported graphics path
+```
+
+## Repository and packaging direction
+
+Use **one GitHub repository**. Begin with the smallest project layout supported
+by the chosen loader and toolchain. Split into modules only when the server,
+client, and shared boundaries are clear.
+
+The intended logical boundaries are:
+
+| Component | Responsibility |
+| --- | --- |
+| `common` | Protocol types, registry manifest, coordinates, shared interfaces |
+| `server` | Sparse edit index, interest filtering, publishing, server controls |
+| `client` | Terrain generation, local cache, client networking, rendering |
+
+These are architectural names, not existing build modules or published JARs.
+The Minecraft version, mod loader(s), Java version, build system, mod ID, and
+initial license policy still need to be selected before implementation.
+Prefer a single distributable mod initially if that is simplest for the
+selected loader; separate server/client artifacts only when there is a concrete
+packaging benefit.
+
+## Development roadmap
+
+Each phase is gated on its acceptance criteria. Do not start performance
+optimizations before the correctness and compatibility foundations are proven.
+
+### Phase 0 — Project decisions and build skeleton
+
+**0.1 Choose platform**
+
+- Select Minecraft version, loader, Java baseline, mappings, and build system.
+- Record supported versions and the first test environment.
+- Confirm mod ID, license intent, and distribution target.
+
+**0.2 Create the smallest loadable project**
+
+- Add build files, mod metadata, source sets, and a minimal mod entry point.
+- Ensure a clean checkout can build and launch a development client/server.
+- Add formatting, static checks, and a test runner only as supported by the
+  selected toolchain.
+
+**0.3 Establish contribution and compatibility policy**
+
+- Document supported environment and known limitations.
+- Define how protocol versions and cache schema versions will evolve.
+
+**Exit criteria:** clean build and development launch work from documented
+commands; no horizon features are claimed as implemented.
+
+### Phase 1 — Shared compatibility foundation
+
+**1.1 Registry inventory**
+
+- Identify generation-relevant registries and loader APIs.
+- Produce a deterministic manifest, excluding unstable runtime-only values.
+- Add tests showing that registration order does not change the manifest.
+
+**1.2 Coordinate and region model**
+
+- Define dimension-aware chunk/region coordinates, bounds, and serialization.
+- Add boundary tests for negative coordinates, region edges, and dimensions.
+
+**1.3 Protocol compatibility**
+
+- Define protocol and cache schema versions.
+- Negotiate capabilities and fail closed for incompatible generation inputs.
+
+**Exit criteria:** compatible/incompatible manifests are detected reliably;
+coordinate and serialization tests pass.
+
+### Phase 2 — Client-only terrain proof of concept
+
+**2.1 Minimal LoD generation**
+
+- Generate a bounded set of distant terrain using the selected loader's
+  world-generation APIs.
+- Begin with a limited set of vanilla dimensions/features if modded generation
+  cannot yet be made deterministic.
+
+**2.2 Worker lifecycle**
+
+- Add bounded workers, cancellation, priority, and error reporting.
+- Keep generation away from render and server tick threads.
+
+**2.3 Basic rendering**
+
+- Render a small LoD mesh with explicit graphics capability checks.
+- Add a fallback that leaves normal Minecraft rendering usable.
+
+**Exit criteria:** repeat generation for the same inputs produces equivalent
+LoD data; missing/failed regions do not crash the game.
+
+### Phase 3 — Local cache
+
+**3.1 Cache schema and identity**
+
+- Define packed region records and schema migration/version behavior.
+- Include all generation inputs in cache keys.
+
+**3.2 Cache read/write**
+
+- Implement cache-first lookup and atomic region updates.
+- Recover from an incomplete write or corrupt region without invalidating the
+  entire database.
+
+**3.3 Retention controls**
+
+- Add disk cap, expiration, LRU policy, and optional pins.
+- Never evict pinned entries unless the user explicitly changes that policy.
+
+**Exit criteria:** restarting a world reuses valid regions; changed generation
+inputs invalidate old entries; disk limits and recovery tests pass.
+
+### Phase 4 — Protocol and server-to-client synchronization
+
+**4.1 Session and capability negotiation**
+
+- Negotiate protocol version, registry manifest, dimension, and capabilities.
+- Establish explicit behavior when the server disables horizon support.
+
+**4.2 Interest subscriptions**
+
+- Implement radius and anchor updates with server-side validation and limits.
+- Prevent unbounded requests and excessive subscription churn.
+
+**4.3 Sparse edit capture**
+
+- Identify relevant edit sources and distinguish them from natural changes.
+- Store deltas with dimension, position, state, timestamp, source, and revision.
+- Preserve normal world saving.
+
+**4.4 Delta catch-up and live batches**
+
+- Send newer deltas for subscribed regions and recover from revision gaps.
+- Validate payload size, state IDs, coordinates, and ordering.
+
+**Exit criteria:** reconnecting clients catch up without duplicate or missing
+edits; unrelated regions are not sent; normal world saves remain intact.
+
+### Phase 5 — Landmark synchronization and visibility policy
+
+**5.1 Structure descriptors**
+
+- Define versioned, dimension-aware structure descriptors and bounds.
+- Handle unknown structure types without breaking terrain generation.
+
+**5.2 Delta relevance policy**
+
+- Define and test what qualifies as visible/relevant to distant LoD.
+- Avoid relying only on sky light or a single block-level heuristic.
+
+**5.3 Overlay ordering**
+
+- Specify deterministic order for generated terrain, landmark correction, and
+  player deltas.
+- Invalidate affected cached/rendered regions on updates.
+
+**Exit criteria:** landmarks and edits agree with authoritative nearby terrain
+at transition boundaries; filtering does not reveal excluded underground data.
+
+### Phase 6 — Reliability and recovery
+
+**6.1 Snapshots**
+
+- Snapshot sparse records and metadata with recoverable revision markers.
+- Test interrupted writes and startup recovery.
+
+**6.2 Scoped rollback**
+
+- Add dry run, region/time/source filters, pre-rollback snapshot, and audit
+  output.
+- Ensure player edits are not silently pruned or overwritten by cleanup.
+
+**6.3 Cache invalidation**
+
+- Propagate region revisions and invalidations after edits, rollback, or
+  generator changes.
+
+**Exit criteria:** rollback is deterministic and recoverable; affected clients
+rebuild or update only the necessary regions.
+
+### Phase 7 — Optional server performance features
+
+**7.1 Instrumentation baseline**
+
+- Measure MSPT, ticket counts, entity counts, queue depths, and compression
+  time before changing behavior.
+
+**7.2 Chunk prioritization**
+
+- Add opt-in movement-aware prefetching while preserving vanilla safety
+  tickets and movement correctness.
+
+**7.3 Adaptive budgets**
+
+- Add conservative, hysteretic controls with administrator-defined bounds.
+- Test behavior across player counts and synthetic server load.
+
+**7.4 Entity and physics controls**
+
+- Add each behavior as a separate opt-in setting.
+- Verify gameplay semantics and ensure natural generation does not become a
+  player edit.
+
+**Exit criteria:** measured improvement under documented workloads without
+  chunk loss, gameplay regressions, or uncontrolled budget oscillation.
+
+### Phase 8 — Compatibility, performance, and release
+
+**8.1 Compatibility matrix**
+
+- Test declared Minecraft/loader versions, dedicated server, integrated
+  server, and representative world-generation mods.
+- Mark untested combinations unsupported rather than implying universal
+  support.
+
+**8.2 Performance and resource limits**
+
+- Measure generation time, memory, disk, network bytes, and render cost.
+- Test bounded queues, cancellation, and cache pressure.
+
+**8.3 Security and failure review**
+
+- Review protocol validation, sensitive-data lifecycle, permissions, and
+  failure handling.
+- Do not describe client verification as anti-cheat.
+
+**8.4 Release readiness**
+
+- Document installation, configuration, incompatibilities, backups, and
+  diagnostics.
+- Version protocol/cache schemas and provide migration or rebuild guidance.
+
+**Exit criteria:** clean builds and declared tests pass; release notes accurately
+describe tested support and known limitations.
+
+## Configuration principles
+
+- Defaults should preserve vanilla gameplay and world persistence.
+- Server owners control subscription limits, synchronization, pruning, and
+  optional simulation changes.
+- Clients control cache limits, expiration, and rendering quality.
+- Invalid configuration should produce a useful error rather than silently
+  selecting an unsafe value.
+- Performance features should expose metrics and be individually disableable.
+
+## Contributing
+
+See [`agents.md`](./agents.md) for repository-specific implementation and
+assistant guidance. Keep changes scoped, document user-visible settings, and
+add focused tests for new behavior.
+
+No build or test commands are documented yet because the project build system
+and Minecraft platform have not been selected.
+
+## License
+
+See [`LICENSE`](./LICENSE).
