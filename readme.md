@@ -553,7 +553,7 @@ LoD data; missing/failed regions do not crash the game.
   Storage code must preserve the existing cache on rejection. Add migrations
   only as explicit, tested steps before replacing stored data.
 
-**3.2 Cache read/write — implementation complete; live restart check pending**
+**3.2 Cache read/write — complete**
 
 - [x] Connect `/farhorizon sample` to cache-first `getOrGenerate` lookup and
   write operations using one file per region key.
@@ -567,8 +567,12 @@ LoD data; missing/failed regions do not crash the game.
   the region file; reads ignore incomplete temporary files.
 - [x] Report corrupt entries per region, regenerate and replace only that
   entry, and leave unsupported schema or payload formats untouched.
-- [ ] Run the client twice at the same sample position, including after a
-  restart, and confirm the second request reports `cache hit`.
+- [x] Confirm repeated `/farhorizon sample` requests at the same position report
+  `generated and cached` first and `cache hit` afterward. Runtime validation
+  observed this at (510, 200) with cache fingerprint `46dbb625a7c4`.
+- [x] Repeat the same sample after restarting the world/client and confirm it
+  reports `cache hit`. Runtime validation reused
+  `46dbb625a7c4` after the integrated server restart.
 
 The client uses `<game directory>/farhorizon/cache`. Its current cache artifact
 is the preview command's exact 8×8 height grid, not a complete horizon-region
