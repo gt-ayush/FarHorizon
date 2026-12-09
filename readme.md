@@ -109,9 +109,9 @@ with modpacks, other Minecraft versions, other loaders, or graphics hardware.
 - One modded server startup verified registry capture with 197 loaded mods,
   including Biomes O' Plenty. This does not verify peer-manifest comparison,
   generated-terrain compatibility, or support for those mods.
-- Protocol version and capability negotiation primitives are implemented, but
-  no login handshake or network protocol is wired up yet. The cache schema
-  version is defined, but no persistent horizon cache exists.
+- Protocol version and capability negotiation primitives are implemented, with
+   a bounded Fabric login handshake wired for Horizon sessions. The persistent
+   cache is implemented for the 8x8 preview grid.
 - Tests cover terrain-grid sampling, registry membership, protocol negotiation,
   and generation-input comparison. In-world repeatability was observed in one
   modded setup; vanilla runtime behavior, full modpack compatibility, registry
@@ -122,8 +122,9 @@ with modpacks, other Minecraft versions, other loaders, or graphics hardware.
 
 The network protocol and local cache have independent version numbers. Neither
 version is inferred from the Minecraft, Fabric Loader, Gradle, or mod version.
-The policies below guide the implementation. Phase 1.3 adds compatibility
-primitives; the login handshake and persistent cache remain future work.
+The policies below guide the implementation. Phase 1.3 provides compatibility
+primitives, Phase 3 provides the persistent preview cache, and Phase 4.1 wires
+the login handshake.
 
 ### Network protocol
 
@@ -598,11 +599,17 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 
 ### Phase 4 — Protocol and server-to-client synchronization
 
-**4.1 Session and capability negotiation**
+**4.1 Session and capability negotiation — implementation complete; live login check pending**
 
-- Exchange Phase 1.3 compatibility offers over the login channel and apply the
-  negotiated protocol, registry manifest, dimension, and capabilities.
-- Establish explicit behavior when the server disables horizon support.
+- [x] Exchange bounded Phase 1.3 compatibility offers over the Fabric login
+  channel and apply the negotiated protocol and capabilities.
+- [x] Include the server registry fingerprint and available dimension identifiers
+  in the login offer.
+- [x] Establish explicit behavior when the server disables horizon support:
+  set `-Dfarhorizon.enabled=false` to accept vanilla login behavior without
+  Horizon capabilities.
+- [ ] Verify incompatible protocol and required-capability rejection in a live
+  client/server login.
 
 **4.2 Interest subscriptions**
 
