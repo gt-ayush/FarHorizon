@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -164,6 +165,84 @@ class RegionFileCacheTest {
         assertThrows(RegionFileCache.CorruptRegionException.class, () -> store.lookup(key));
         assertTrue(Files.exists(path));
         assertFalse(Files.exists(store.recordPath(key(1))));
+    }
+
+    @Test
+    void expirationEvictsOldUnpinnedEntriesOnly() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey oldKey = key(0);
+        RegionCacheKey pinnedKey = key(1);
+        store.write(record(oldKey, (byte) 1));
+        store.write(record(pinnedKey, (byte) 2));
+        store.pin(pinnedKey);
+
+        long nowMillis = 2_000_000_000_000L;
+        Files.setLastModifiedTime(store.recordPath(oldKey),
+                FileTime.fromMillis(nowMillis - 10L * 24L * 60L * 60L * 1000L));
+        Files.setLastModifiedTime(store.recordPath(pinnedKey),
+                FileTime.fromMillis(nowMillis - 10L * 24L * 60L * 60L * 1000L));
+
+        RegionFileCache.RetentionResult result = store.applyRetention(
+                new CacheRetentionPolicy(-1L, 1),
+                nowMillis);
+
+        assertFalse(Files.exists(store.recordPath(oldKey)));
+        assertTrue(Files.exists(store.recordPath(pinnedKey)));
+        assertTrue(store.isPinned(pinnedKey));
+        assertEquals(1, result.evictedEntries());
+        assertTrue(result.evictedBytes() > 0);
+    }
+
+    @Test
+    void diskCapUsesLruAndNeverEvictsPinnedEntries() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey oldestKey = key(0);
+        RegionCacheKey pinnedKey = key(1);
+        store.write(record(oldestKey, (byte) 1));
+        store.write(record(pinnedKey, (byte) 2));
+        store.pin(pinnedKey);
+
+        long nowMillis = 1_800_000_000_000L;
+        Files.setLastModifiedTime(store.recordPath(oldestKey),
+                FileTime.fromMillis(nowMillis - 20_000));
+        Files.setLastModifiedTime(store.recordPath(pinnedKey),
+                FileTime.fromMillis(nowMillis - 10_000));
+
+        RegionFileCache.RetentionResult result = store.applyRetention(
+                new CacheRetentionPolicy(0, -1),
+                nowMillis);
+
+        assertFalse(Files.exists(store.recordPath(oldestKey)));
+        assertTrue(Files.exists(store.recordPath(pinnedKey)));
+        assertEquals(1, result.evictedEntries());
+    }
+
+    @Test
+    void pinMarkerOutlivesADeletedEntryAndCanBeUnpinned() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey key = key(0);
+        store.write(record(key, (byte) 1));
+        store.pin(key);
+
+        assertTrue(store.isPinned(key));
+        Files.deleteIfExists(store.recordPath(key));
+        assertTrue(store.isPinned(key));
+
+        store.unpin(key);
+        assertFalse(store.isPinned(key));
+    }
+
+    @Test
+    void lookupUpdatesLastModifiedTimeForLru() throws IOException {
+        RegionFileCache store = new RegionFileCache(temporaryDirectory.resolve("cache"));
+        RegionCacheKey key = key(0);
+        store.write(record(key, (byte) 1));
+        Path path = store.recordPath(key);
+        long oldMillis = 1_000_000_000_000L;
+        Files.setLastModifiedTime(path, FileTime.fromMillis(oldMillis));
+
+        assertTrue(store.lookup(key).isPresent());
+        assertTrue(Files.getLastModifiedTime(path).toMillis() > oldMillis);
     }
 
     private static RegionCacheKey key(int regionX) {

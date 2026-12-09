@@ -579,10 +579,19 @@ is the preview command's exact 8×8 height grid, not a complete horizon-region
 mesh. The cache and terrain generation run on the sampler worker, not on the
 client/server tick or render thread.
 
-**3.3 Retention controls**
+**3.3 Retention controls — complete**
 
-- Add disk cap, expiration, LRU policy, and optional pins.
-- Never evict pinned entries unless the user explicitly changes that policy.
+- [x] Add configurable disk caps and expiration days. The defaults are unlimited;
+  edit `<game directory>/farhorizon/cache-retention.json` to set
+  `maxDiskBytes` and `expirationDays`. Both accept `-1` for unlimited.
+- [x] Touch valid cache hits for deterministic LRU ordering and prune oldest
+  unpinned entries until the configured disk cap is reached.
+- [x] Preserve expiration and LRU entries protected by sidecar `.pin` markers.
+- [x] Provide `/farhorizon cache status`, `/farhorizon cache pin`,
+  `/farhorizon cache unpin`, and `/farhorizon cache prune` for the last sampled
+  terrain entry.
+- [x] Cover disk-cap eviction, expiration, LRU access updates, and pinned-entry
+  preservation with focused cache tests.
 
 **Exit criteria:** restarting a world reuses valid regions; changed generation
 inputs invalidate old entries; disk limits and recovery tests pass.

@@ -13,18 +13,27 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class RegionFileCache {
+    private static final Logger LOGGER = LoggerFactory.getLogger(RegionFileCache.class);
     static final int FILE_MAGIC = 0x46485200;
     static final int FINGERPRINT_BYTES = 32;
     static final int CHECKSUM_BYTES = 32;
     public static final int MAX_PACKED_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
     private static final String FILE_EXTENSION = ".fhr";
+    private static final String PIN_EXTENSION = ".pin";
 
     private final Path directory;
 
@@ -38,7 +47,13 @@ public final class RegionFileCache {
         Objects.requireNonNull(key, "key");
         Path path = recordPath(key);
         try (DataInputStream input = new DataInputStream(Files.newInputStream(path))) {
-            return Optional.of(readRecord(input, key));
+            PackedRegionRecord record = readRecord(input, key);
+            try {
+                Files.setLastModifiedTime(path, FileTime.fromMillis(System.currentTimeMillis()));
+            } catch (IOException exception) {
+                LOGGER.warn("Could not update cache access time for an existing region", exception);
+            }
+            return Optional.of(record);
         } catch (NoSuchFileException exception) {
             return Optional.empty();
         } catch (MalformedRegionRecordException exception) {
@@ -64,6 +79,135 @@ public final class RegionFileCache {
         }
         write(generated);
         return new ReadThroughResult(generated, false);
+    }
+
+    public void pin(RegionCacheKey key) throws IOException {
+        Objects.requireNonNull(key, "key");
+        Files.createDirectories(directory);
+        Files.writeString(pinPath(key), "pinned\n",
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE);
+    }
+
+    public void unpin(RegionCacheKey key) throws IOException {
+        Objects.requireNonNull(key, "key");
+        Files.deleteIfExists(pinPath(key));
+    }
+
+    public boolean isPinned(RegionCacheKey key) throws IOException {
+        Objects.requireNonNull(key, "key");
+        return Files.isRegularFile(pinPath(key));
+    }
+
+    public RetentionResult applyRetention(CacheRetentionPolicy policy, long nowMillis) throws IOException {
+        Objects.requireNonNull(policy, "policy");
+        if (!Files.exists(directory)) {
+            return new RetentionResult(0, 0, 0);
+        }
+
+        long expiredBytes = 0;
+        long lruBytes = 0;
+        int expiredEntries = 0;
+        int lruEntries = 0;
+        List<RecordFile> records = new ArrayList<>();
+
+        try (java.util.stream.Stream<Path> entries = Files.list(directory)) {
+            entries.filter(path -> {
+                try {
+                    return Files.isRegularFile(path)
+                            && path.getFileName().toString().endsWith(FILE_EXTENSION);
+                } catch (RuntimeException exception) {
+                    return false;
+                }
+            }).forEach(path -> {
+                try {
+                    BasicFileAttributes attributes = Files.readAttributes(
+                            path, BasicFileAttributes.class);
+                    records.add(new RecordFile(
+                            path,
+                            path.getFileName().toString(),
+                            attributes.lastModifiedTime().toMillis(),
+                            attributes.size()));
+                } catch (IOException exception) {
+                    throw new RecordScanRuntimeException(exception);
+                }
+            });
+        } catch (RecordScanRuntimeException exception) {
+            throw exception.ioException();
+        }
+
+        if (policy.hasExpiration()) {
+            long retentionMillis;
+            try {
+                retentionMillis = Math.multiplyExact(
+                        (long) policy.expirationDays(),
+                        24L * 60L * 60L * 1000L);
+            } catch (ArithmeticException exception) {
+                throw new IOException("Cache expiration duration exceeds the supported range", exception);
+            }
+            long cutoff = retentionMillis > nowMillis
+                    ? Long.MIN_VALUE
+                    : nowMillis - retentionMillis;
+            for (RecordFile record : List.copyOf(records)) {
+                if (record.lastModifiedMillis() < cutoff && !isPinnedPath(record.path())) {
+                    if (Files.deleteIfExists(record.path())) {
+                        expiredEntries++;
+                        expiredBytes += record.sizeBytes();
+                        records.remove(record);
+                    }
+                }
+            }
+        }
+
+        if (policy.hasDiskLimit()) {
+            long remainingBytes = 0;
+            for (RecordFile record : records) {
+                remainingBytes += record.sizeBytes();
+            }
+
+            if (remainingBytes > policy.maxDiskBytes()) {
+                records.sort(Comparator
+                        .comparingLong(RecordFile::lastModifiedMillis)
+                        .thenComparing(RecordFile::fingerprint));
+                for (RecordFile record : records) {
+                    if (remainingBytes <= policy.maxDiskBytes()) {
+                        break;
+                    }
+                    if (isPinnedPath(record.path())) {
+                        continue;
+                    }
+                    if (Files.deleteIfExists(record.path())) {
+                        lruEntries++;
+                        lruBytes += record.sizeBytes();
+                        remainingBytes -= record.sizeBytes();
+                    }
+                }
+            }
+        }
+
+        long remainingBytes = 0;
+        for (RecordFile record : records) {
+            if (Files.isRegularFile(record.path())) {
+                remainingBytes += Files.size(record.path());
+            }
+        }
+        return new RetentionResult(expiredEntries + lruEntries,
+                expiredBytes + lruBytes,
+                remainingBytes);
+    }
+
+    private boolean isPinnedPath(Path recordPath) throws IOException {
+        String fileName = recordPath.getFileName().toString();
+        if (!fileName.endsWith(FILE_EXTENSION)) {
+            return false;
+        }
+        String fingerprint = fileName.substring(0, fileName.length() - FILE_EXTENSION.length());
+        return Files.isRegularFile(directory.resolve(fingerprint + PIN_EXTENSION));
+    }
+
+    private Path pinPath(RegionCacheKey key) {
+        return directory.resolve(key.fingerprint() + PIN_EXTENSION);
     }
 
     public void write(PackedRegionRecord record) throws IOException {
@@ -212,6 +356,39 @@ public final class RegionFileCache {
     public record ReadThroughResult(PackedRegionRecord record, boolean cacheHit) {
         public ReadThroughResult {
             Objects.requireNonNull(record, "record");
+        }
+    }
+
+    public record RetentionResult(
+            int evictedEntries,
+            long evictedBytes,
+            long remainingBytes) {
+    }
+
+    private record RecordFile(
+            Path path,
+            String fingerprint,
+            long lastModifiedMillis,
+            long sizeBytes) {
+        private RecordFile {
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(fingerprint, "fingerprint");
+            if (fingerprint.endsWith(FILE_EXTENSION)) {
+                fingerprint = fingerprint.substring(0, fingerprint.length() - FILE_EXTENSION.length());
+            }
+        }
+    }
+
+    private static final class RecordScanRuntimeException extends RuntimeException {
+        private final IOException ioException;
+
+        private RecordScanRuntimeException(IOException ioException) {
+            super(ioException);
+            this.ioException = ioException;
+        }
+
+        private IOException ioException() {
+            return ioException;
         }
     }
 

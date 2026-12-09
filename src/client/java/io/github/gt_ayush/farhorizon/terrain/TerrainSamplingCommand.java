@@ -7,6 +7,8 @@ import io.github.gt_ayush.farhorizon.FarHorizon;
 import io.github.gt_ayush.farhorizon.cache.PackedRegionRecord;
 import io.github.gt_ayush.farhorizon.cache.RegionCacheKey;
 import io.github.gt_ayush.farhorizon.cache.RegionFileCache;
+import io.github.gt_ayush.farhorizon.cache.CacheRetentionConfig;
+import io.github.gt_ayush.farhorizon.cache.CacheRetentionPolicy;
 import io.github.gt_ayush.farhorizon.coordinate.ChunkCoordinate;
 import io.github.gt_ayush.farhorizon.protocol.CacheSchema;
 import io.github.gt_ayush.farhorizon.protocol.GenerationInputs;
@@ -14,6 +16,7 @@ import io.github.gt_ayush.farhorizon.registry.RegistryManifest;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -62,6 +65,8 @@ public final class TerrainSamplingCommand {
     private static final int INTERACTIVE_PRIORITY = 100;
     private static final RegionFileCache TERRAIN_CACHE = new RegionFileCache(
             FabricLoader.getInstance().getGameDir().resolve("farhorizon").resolve("cache"));
+    private static final CacheRetentionPolicy CACHE_RETENTION = loadRetentionPolicy();
+    private static volatile RegionCacheKey lastSampleKey;
     private static final PriorityTaskExecutor WORKERS =
             new PriorityTaskExecutor(1, 8, "FarHorizon-terrain-sampler");
     private static final Set<Future<TerrainSamplingResult>> ACTIVE_TASKS =
@@ -74,7 +79,16 @@ public final class TerrainSamplingCommand {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(LiteralArgumentBuilder.<FabricClientCommandSource>literal("farhorizon")
                         .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("sample")
-                                .executes(context -> requestSample(context.getSource())))));
+                                .executes(context -> requestSample(context.getSource())))
+                        .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("cache")
+                                .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("status")
+                                        .executes(context -> cacheStatus(context.getSource())))
+                                .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("pin")
+                                        .executes(context -> pinLastSample(context.getSource())))
+                                .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("unpin")
+                                        .executes(context -> unpinLastSample(context.getSource())))
+                                .then(LiteralArgumentBuilder.<FabricClientCommandSource>literal("prune")
+                                        .executes(context -> pruneCache(context.getSource()))))));
         ClientPlayConnectionEvents.DISCONNECT.register(
                 (handler, client) -> cancelActiveTasks());
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register(
@@ -181,6 +195,7 @@ public final class TerrainSamplingCommand {
                     ChunkCoordinate.fromBlockCoordinates(dimension, originX, originZ).region(),
                     SAMPLE_LOD_LEVEL,
                     profileFingerprint);
+            lastSampleKey = key;
 
             RegionFileCache.ReadThroughResult cached;
             try {
@@ -199,6 +214,7 @@ public final class TerrainSamplingCommand {
                                         registryAccess,
                                         generator,
                                         settings))));
+                TERRAIN_CACHE.applyRetention(CACHE_RETENTION, System.currentTimeMillis());
             } catch (RegionFileCache.CorruptRegionException exception) {
                 return regenerateAndReplace(
                         key,
@@ -381,6 +397,96 @@ public final class TerrainSamplingCommand {
 
     private static void updateInt(MessageDigest digest, int value) {
         digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value).array());
+    }
+
+    private static CacheRetentionPolicy loadRetentionPolicy() {
+        Path configPath = FabricLoader.getInstance().getGameDir()
+                .resolve("farhorizon")
+                .resolve("cache-retention.json");
+        try {
+            return CacheRetentionConfig.load(configPath).policy();
+        } catch (IOException exception) {
+            LOGGER.error("Could not load cache retention configuration; using unlimited defaults",
+                    exception);
+            return CacheRetentionPolicy.unlimited();
+        }
+    }
+
+    private static int cacheStatus(FabricClientCommandSource source) {
+        RegionCacheKey key = lastSampleKey;
+        String limit = CACHE_RETENTION.hasDiskLimit()
+                ? CACHE_RETENTION.maxDiskBytes() + " bytes"
+                : "unlimited";
+        String expiration = CACHE_RETENTION.hasExpiration()
+                ? CACHE_RETENTION.expirationDays() + " days"
+                : "unlimited";
+        boolean pinned = false;
+        if (key != null) {
+            try {
+                pinned = TERRAIN_CACHE.isPinned(key);
+            } catch (IOException exception) {
+                LOGGER.error("Could not inspect the pinned state of the last terrain sample",
+                        exception);
+            }
+        }
+        source.sendFeedback(Component.literal(
+                "Cache retention: disk " + limit + "; expiration " + expiration
+                        + "; last sample " + (key == null ? "not available" : (pinned ? "pinned" : "unpinned"))));
+        return 1;
+    }
+
+    private static int pinLastSample(FabricClientCommandSource source) {
+        RegionCacheKey key = lastSampleKey;
+        if (key == null) {
+            source.sendError(Component.literal(
+                    "Run /farhorizon sample before pinning the cache entry."));
+            return 0;
+        }
+        try {
+            TERRAIN_CACHE.pin(key);
+            source.sendFeedback(Component.literal(
+                    "Pinned the last terrain cache entry."));
+            return 1;
+        } catch (IOException exception) {
+            LOGGER.error("Could not pin the last terrain cache entry", exception);
+            source.sendError(Component.literal("Could not pin the terrain cache entry."));
+            return 0;
+        }
+    }
+
+    private static int unpinLastSample(FabricClientCommandSource source) {
+        RegionCacheKey key = lastSampleKey;
+        if (key == null) {
+            source.sendError(Component.literal(
+                    "Run /farhorizon sample before unpinning the cache entry."));
+            return 0;
+        }
+        try {
+            TERRAIN_CACHE.unpin(key);
+            source.sendFeedback(Component.literal(
+                    "Unpinned the last terrain cache entry."));
+            return 1;
+        } catch (IOException exception) {
+            LOGGER.error("Could not unpin the last terrain cache entry", exception);
+            source.sendError(Component.literal("Could not unpin the terrain cache entry."));
+            return 0;
+        }
+    }
+
+    private static int pruneCache(FabricClientCommandSource source) {
+        try {
+            RegionFileCache.RetentionResult result =
+                    TERRAIN_CACHE.applyRetention(CACHE_RETENTION, System.currentTimeMillis());
+            source.sendFeedback(Component.literal(
+                    "Cache prune removed " + result.evictedEntries() + " entries ("
+                            + result.evictedBytes() + " bytes); "
+                            + result.remainingBytes() + " bytes remain."));
+            return 1;
+        } catch (IOException exception) {
+            LOGGER.error("Could not prune the terrain cache", exception);
+            source.sendError(Component.literal("Could not prune the terrain cache."));
+            return 0;
+        }
     }
 
     private static void completeTask(
