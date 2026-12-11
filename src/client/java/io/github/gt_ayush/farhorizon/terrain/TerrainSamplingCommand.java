@@ -100,9 +100,15 @@ public final class TerrainSamplingCommand {
         Minecraft client = source.getClient();
         ClientLevel clientLevel = source.getLevel();
         MinecraftServer server = client.getSingleplayerServer();
-        if (clientLevel == null || source.getPlayer() == null || server == null) {
+        if (clientLevel == null || source.getPlayer() == null) {
             source.sendError(Component.literal(
-                    "Terrain sampling currently requires an active singleplayer world."));
+                    "Terrain sampling requires an active world."));
+            return 0;
+        }
+        if (server == null) {
+            source.sendError(Component.literal(
+                    "Terrain preview sampling currently works only in singleplayer. "
+                            + "Multiplayer terrain generation and synchronization are not implemented yet."));
             return 0;
         }
 

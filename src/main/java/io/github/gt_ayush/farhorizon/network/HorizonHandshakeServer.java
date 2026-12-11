@@ -22,8 +22,6 @@ import org.slf4j.LoggerFactory;
 public final class HorizonHandshakeServer {
     public static final Identifier SERVER_OFFER =
             Identifier.parse("farhorizon:login/server_offer");
-    public static final Identifier CLIENT_OFFER =
-            Identifier.parse("farhorizon:login/client_offer");
 
     private static final Logger LOGGER = LoggerFactory.getLogger("farhorizon");
     private static final HorizonSessionManager SESSIONS = new HorizonSessionManager();
@@ -69,7 +67,7 @@ public final class HorizonHandshakeServer {
 
         ServerLoginNetworking.registerReceiver(
                 listener,
-                CLIENT_OFFER,
+                SERVER_OFFER,
                 (respondingServer, respondingListener, understood, response, responseSynchronizer,
                         responseSender) -> handleResponse(
                                 respondingServer,

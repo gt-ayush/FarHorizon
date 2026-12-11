@@ -611,6 +611,12 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 - [ ] Verify incompatible protocol and required-capability rejection in a live
   client/server login.
 
+The login handshake does not yet provide terrain to multiplayer clients.
+`/farhorizon sample` is a singleplayer-only preview command; multiplayer
+generation and synchronization are future work. To inspect cache controls, use
+the complete client command `/farhorizon cache status` (the `cache` node alone
+is intentionally incomplete).
+
 **4.2 Interest subscriptions**
 
 - Implement radius and anchor updates with server-side validation and limits.
