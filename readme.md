@@ -446,8 +446,8 @@ mods loaded; it does not validate client comparison or terrain compatibility.
   chunk/region encoding round-trips.
 
 The coordinate codec is a versioned serialization primitive, not the negotiated
-network protocol. Phase 1.3 adds compatibility primitives; actual login
-transport remains Phase 4.1 work.
+network protocol. Phase 1.3 adds compatibility primitives used by the Phase
+4.1 login handshake.
 
 **1.3 Protocol compatibility — complete**
 
@@ -463,11 +463,11 @@ transport remains Phase 4.1 work.
 - [x] Smoke-test server lifecycle capture in a modded 26.3 server: FarHorizon
   reached `Done` with 197 mods loaded and logged 166 captured registries.
 
-The manifest fingerprints registry and entry identifiers only. Generation
-fingerprints are inputs to the comparison contract; FarHorizon does not yet
-extract seed or generator settings from Minecraft, exchange these values over a
-login channel, or prove that arbitrary modded worlds generate identically.
-The wire handshake is Phase 4.1.
+The manifest fingerprints registry and entry identifiers only. Phase 4.1
+exchanges the registry fingerprint at login and confirms it against the client's
+synchronized registry after joining. FarHorizon does not yet extract seed or
+generator settings for multiplayer terrain generation or prove that arbitrary
+modded worlds generate identically.
 
 **Exit criteria:** incompatible protocol, registry, and generation inputs are
 rejected; coordinate and serialization tests pass.
@@ -599,15 +599,20 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 
 ### Phase 4 — Protocol and server-to-client synchronization
 
-**4.1 Session and capability negotiation — implementation complete; live login check pending**
+**4.1 Session and capability negotiation — implementation complete; live protocol check pending**
 
-- [x] Exchange bounded Phase 1.3 compatibility offers over the Fabric login
-  channel and apply the negotiated protocol and capabilities.
-- [x] Include the server registry fingerprint and available dimension identifiers
-  in the login offer.
+- [x] Exchange bounded Phase 1.3 offers over the Fabric login channel, negotiate
+  protocol/capabilities, and reject incompatible recognized clients.
+- [x] Send the registry fingerprint and available dimensions in the server
+  offer; after join, compare the client's synchronized registry manifest and
+  active dimension against the server context before confirming the session.
+- [x] Keep session context unverified until the server confirms the registry
+  and active-dimension checks; mark the client session verified only after its
+  confirmation packet arrives.
 - [x] Establish explicit behavior when the server disables horizon support:
-  set `-Dfarhorizon.enabled=false` to accept vanilla login behavior without
-  Horizon capabilities.
+  `-Dfarhorizon.enabled=false` allows login without Horizon capabilities.
+  Clients that do not recognize the login query can also join without a Horizon
+  session; they cannot use Horizon features.
 - [ ] Verify incompatible protocol and required-capability rejection in a live
   client/server login.
 

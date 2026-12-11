@@ -30,14 +30,15 @@ public final class HorizonHandshake {
             supportedCapabilities = Set.copyOf(supportedCapabilities);
             requiredCapabilities = Set.copyOf(requiredCapabilities);
             dimensions = Set.copyOf(dimensions);
-            validateSet(supportedCapabilities, "supportedCapabilities");
-            validateSet(requiredCapabilities, "requiredCapabilities");
-            validateSet(dimensions, "dimensions");
+            validateSet(supportedCapabilities, "supportedCapabilities", MAX_CAPABILITIES);
+            validateSet(requiredCapabilities, "requiredCapabilities", MAX_CAPABILITIES);
+            validateSet(dimensions, "dimensions", MAX_DIMENSIONS);
             if (!supportedCapabilities.containsAll(requiredCapabilities)) {
                 throw new IllegalArgumentException("Required capabilities must be supported");
             }
-            if (registryFingerprint.length() != 64) {
-                throw new IllegalArgumentException("Registry fingerprint must contain 64 characters");
+            if (!registryFingerprint.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException(
+                        "Registry fingerprint must be 64 lowercase hexadecimal characters");
             }
         }
     }
@@ -50,8 +51,8 @@ public final class HorizonHandshake {
             Objects.requireNonNull(protocol, "protocol");
             supportedCapabilities = Set.copyOf(supportedCapabilities);
             requiredCapabilities = Set.copyOf(requiredCapabilities);
-            validateSet(supportedCapabilities, "supportedCapabilities");
-            validateSet(requiredCapabilities, "requiredCapabilities");
+            validateSet(supportedCapabilities, "supportedCapabilities", MAX_CAPABILITIES);
+            validateSet(requiredCapabilities, "requiredCapabilities", MAX_CAPABILITIES);
             if (!supportedCapabilities.containsAll(requiredCapabilities)) {
                 throw new IllegalArgumentException("Required capabilities must be supported");
             }
@@ -65,9 +66,9 @@ public final class HorizonHandshake {
         output.writeVarInt(offer.protocol().major());
         output.writeVarInt(offer.protocol().minor());
         output.writeUtf(offer.registryFingerprint(), 64);
-        writeIdentifiers(output, offer.supportedCapabilities());
-        writeIdentifiers(output, offer.requiredCapabilities());
-        writeIdentifiers(output, offer.dimensions());
+        writeIdentifiers(output, offer.supportedCapabilities(), MAX_CAPABILITIES);
+        writeIdentifiers(output, offer.requiredCapabilities(), MAX_CAPABILITIES);
+        writeIdentifiers(output, offer.dimensions(), MAX_DIMENSIONS);
         output.writeBoolean(offer.horizonEnabled());
     }
 
@@ -79,10 +80,13 @@ public final class HorizonHandshake {
         }
         ProtocolVersion protocol = new ProtocolVersion(input.readVarInt(), input.readVarInt());
         String fingerprint = input.readUtf(64);
-        Set<Identifier> supported = readIdentifiers(input);
-        Set<Identifier> required = readIdentifiers(input);
-        Set<Identifier> dimensions = readIdentifiers(input);
+        Set<Identifier> supported = readIdentifiers(input, MAX_CAPABILITIES);
+        Set<Identifier> required = readIdentifiers(input, MAX_CAPABILITIES);
+        Set<Identifier> dimensions = readIdentifiers(input, MAX_DIMENSIONS);
         boolean enabled = input.readBoolean();
+        if (input.isReadable()) {
+            throw new IllegalArgumentException("Server offer contains trailing data");
+        }
         return new ServerOffer(protocol, fingerprint, supported, required, dimensions, enabled);
     }
 
@@ -92,8 +96,8 @@ public final class HorizonHandshake {
         output.writeVarInt(FORMAT_VERSION);
         output.writeVarInt(offer.protocol().major());
         output.writeVarInt(offer.protocol().minor());
-        writeIdentifiers(output, offer.supportedCapabilities());
-        writeIdentifiers(output, offer.requiredCapabilities());
+        writeIdentifiers(output, offer.supportedCapabilities(), MAX_CAPABILITIES);
+        writeIdentifiers(output, offer.requiredCapabilities(), MAX_CAPABILITIES);
     }
 
     public static ClientOffer readClientOffer(FriendlyByteBuf input) {
@@ -103,8 +107,11 @@ public final class HorizonHandshake {
             throw new IllegalArgumentException("Unsupported Horizon handshake format: " + formatVersion);
         }
         ProtocolVersion protocol = new ProtocolVersion(input.readVarInt(), input.readVarInt());
-        Set<Identifier> supported = readIdentifiers(input);
-        Set<Identifier> required = readIdentifiers(input);
+        Set<Identifier> supported = readIdentifiers(input, MAX_CAPABILITIES);
+        Set<Identifier> required = readIdentifiers(input, MAX_CAPABILITIES);
+        if (input.isReadable()) {
+            throw new IllegalArgumentException("Client offer contains trailing data");
+        }
         return new ClientOffer(protocol, supported, required);
     }
 
@@ -119,8 +126,27 @@ public final class HorizonHandshake {
                 HorizonCapabilities.DELTA_STREAM);
     }
 
-    private static void validateSet(Set<Identifier> values, String name) {
-        if (values.size() > MAX_CAPABILITIES) {
+    public static void requireCompatibleContext(
+            ServerOffer serverOffer,
+            String clientRegistryFingerprint,
+            Identifier clientDimension,
+            Identifier serverPlayerDimension) throws IncompatibleContextException {
+        Objects.requireNonNull(serverOffer, "serverOffer");
+        Objects.requireNonNull(clientRegistryFingerprint, "clientRegistryFingerprint");
+        Objects.requireNonNull(clientDimension, "clientDimension");
+        Objects.requireNonNull(serverPlayerDimension, "serverPlayerDimension");
+        if (!serverOffer.registryFingerprint().equals(clientRegistryFingerprint)) {
+            throw new IncompatibleContextException("Registry membership differs between client and server");
+        }
+        if (!serverOffer.dimensions().contains(clientDimension)
+                || !clientDimension.equals(serverPlayerDimension)) {
+            throw new IncompatibleContextException(
+                    "Client active dimension is not available for its server player");
+        }
+    }
+
+    private static void validateSet(Set<Identifier> values, String name, int maximum) {
+        if (values.size() > maximum) {
             throw new IllegalArgumentException(name + " exceeds the handshake limit");
         }
         for (Identifier value : values) {
@@ -131,34 +157,40 @@ public final class HorizonHandshake {
         }
     }
 
-    private static void writeIdentifiers(FriendlyByteBuf output, Set<Identifier> identifiers) {
-        if (identifiers.size() > MAX_CAPABILITIES) {
+    private static void writeIdentifiers(
+            FriendlyByteBuf output,
+            Set<Identifier> identifiers,
+            int maximum) {
+        if (identifiers.size() > maximum) {
             throw new IllegalArgumentException("Identifier set exceeds the handshake limit");
         }
         output.writeVarInt(identifiers.size());
         List<Identifier> ordered = new ArrayList<>(identifiers);
         ordered.sort((left, right) -> left.toString().compareTo(right.toString()));
         for (Identifier identifier : ordered) {
-            output.writeIdentifier(identifier);
+            output.writeUtf(identifier.toString(), MAX_IDENTIFIER_LENGTH);
         }
     }
 
-    private static Set<Identifier> readIdentifiers(FriendlyByteBuf input) {
+    private static Set<Identifier> readIdentifiers(FriendlyByteBuf input, int maximum) {
         int count = input.readVarInt();
-        if (count < 0 || count > MAX_CAPABILITIES) {
+        if (count < 0 || count > maximum) {
             throw new IllegalArgumentException("Invalid Horizon identifier count: " + count);
         }
         Set<Identifier> identifiers = new HashSet<>();
         for (int index = 0; index < count; index++) {
-            Identifier identifier = input.readIdentifier();
-            if (identifier.toString().length() > MAX_IDENTIFIER_LENGTH) {
-                throw new IllegalArgumentException("Horizon identifier exceeds its length limit");
-            }
+            Identifier identifier = Identifier.parse(input.readUtf(MAX_IDENTIFIER_LENGTH));
             identifiers.add(identifier);
         }
         if (identifiers.size() != count) {
             throw new IllegalArgumentException("Horizon identifier set contains duplicates");
         }
         return Set.copyOf(identifiers);
+    }
+
+    public static final class IncompatibleContextException extends Exception {
+        public IncompatibleContextException(String message) {
+            super(message);
+        }
     }
 }

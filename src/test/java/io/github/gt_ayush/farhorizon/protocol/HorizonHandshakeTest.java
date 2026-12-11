@@ -1,6 +1,7 @@
 package io.github.gt_ayush.farhorizon.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +53,46 @@ class HorizonHandshakeTest {
     }
 
     @Test
+    void clientContextRequiresMatchingRegistryAndAvailableActiveDimension() throws Exception {
+        Identifier overworld = Identifier.parse("minecraft:overworld");
+        HorizonHandshake.ServerOffer offer = new HorizonHandshake.ServerOffer(
+                ProtocolVersion.CURRENT,
+                FINGERPRINT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of(),
+                Set.of(overworld),
+                true);
+
+        HorizonHandshake.requireCompatibleContext(offer, FINGERPRINT, overworld, overworld);
+        assertThrows(HorizonHandshake.IncompatibleContextException.class,
+                () -> HorizonHandshake.requireCompatibleContext(
+                        offer, "b".repeat(64), overworld, overworld));
+        assertThrows(HorizonHandshake.IncompatibleContextException.class,
+                () -> HorizonHandshake.requireCompatibleContext(
+                        offer, FINGERPRINT, Identifier.parse("minecraft:the_nether"), overworld));
+        assertThrows(HorizonHandshake.IncompatibleContextException.class,
+                () -> HorizonHandshake.requireCompatibleContext(
+                        offer, FINGERPRINT, overworld, Identifier.parse("minecraft:the_nether")));
+    }
+
+    @Test
+    void serverOfferRejectsTrailingBytes() {
+        HorizonHandshake.ServerOffer offer = new HorizonHandshake.ServerOffer(
+                ProtocolVersion.CURRENT,
+                FINGERPRINT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of(),
+                Set.of(Identifier.parse("minecraft:overworld")),
+                true);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        HorizonHandshake.writeServerOffer(buffer, offer);
+        buffer.writeByte(0);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> HorizonHandshake.readServerOffer(buffer));
+    }
+
+    @Test
     void oversizedIdentifierSetIsRejected() {
         Set<Identifier> oversized = java.util.stream.IntStream.range(0, 65)
                 .mapToObj(index -> Identifier.parse("farhorizon:test_" + index))
@@ -94,14 +135,54 @@ class HorizonHandshakeTest {
                 negotiated,
                 serverOffer,
                 clientOffer,
-                serverOffer.dimensions());
-        Object listener = new Object();
+                serverOffer.dimensions(),
+                null,
+                false);
+        Identifier dimension = Identifier.parse("minecraft:overworld");
         HorizonSessionManager manager = new HorizonSessionManager();
 
-        manager.store(listener, session);
-        assertEquals(session, manager.get(listener).orElseThrow());
+        manager.store("Ayush_X", session);
+        assertEquals(session, manager.get("ayush_x").orElseThrow());
 
-        manager.remove(listener);
-        assertTrue(manager.get(listener).isEmpty());
+        HorizonSession verified = manager.confirmDimension("AYUSH_X", dimension).orElseThrow();
+        assertTrue(verified.contextVerified());
+        assertEquals(dimension, verified.verifiedDimension().orElseThrow());
+
+        manager.remove("Ayush_X");
+        assertTrue(manager.get("Ayush_X").isEmpty());
+    }
+
+    @Test
+    void sessionManagerDoesNotVerifyAnUnadvertisedDimension() throws Exception {
+        HorizonHandshake.ServerOffer serverOffer = new HorizonHandshake.ServerOffer(
+                ProtocolVersion.CURRENT,
+                FINGERPRINT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of(),
+                Set.of(Identifier.parse("minecraft:overworld")),
+                true);
+        HorizonHandshake.ClientOffer clientOffer = new HorizonHandshake.ClientOffer(
+                ProtocolVersion.CURRENT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of());
+        ProtocolNegotiator.NegotiatedProtocol negotiated =
+                ProtocolNegotiator.negotiate(
+                        new ProtocolNegotiator.Offer(
+                                serverOffer.protocol(),
+                                serverOffer.supportedCapabilities(),
+                                serverOffer.requiredCapabilities()),
+                        new ProtocolNegotiator.Offer(
+                                clientOffer.protocol(),
+                                clientOffer.supportedCapabilities(),
+                                clientOffer.requiredCapabilities()));
+        HorizonSession session = new HorizonSession(
+                negotiated, serverOffer, clientOffer, serverOffer.dimensions(), null, false);
+        HorizonSessionManager manager = new HorizonSessionManager();
+        manager.store("Ayush_X", session);
+
+        HorizonSession unchanged = manager.confirmDimension(
+                "Ayush_X", Identifier.parse("minecraft:the_nether")).orElseThrow();
+
+        assertFalse(unchanged.contextVerified());
     }
 }

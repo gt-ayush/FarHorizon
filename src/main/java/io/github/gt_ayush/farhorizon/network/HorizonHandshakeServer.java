@@ -10,8 +10,11 @@ import io.github.gt_ayush.farhorizon.registry.ServerRegistryCompatibility;
 import io.netty.buffer.Unpooled;
 import java.util.Set;
 import java.util.stream.Collectors;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -30,11 +33,20 @@ public final class HorizonHandshakeServer {
     }
 
     public static void register() {
+        PayloadTypeRegistry.serverboundPlay().register(
+                ClientContextPayload.TYPE, ClientContextPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(
+                ServerContextPayload.TYPE, ServerContextPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(
+                ClientContextPayload.TYPE,
+                HorizonHandshakeServer::handleClientContext);
         ServerLoginConnectionEvents.QUERY_START.register(
                 (listener, server, sender, synchronizer) ->
                         startHandshake(listener, server, sender, synchronizer));
         ServerLoginConnectionEvents.DISCONNECT.register(
-                (listener, server) -> SESSIONS.remove(listener));
+                (listener, server) -> SESSIONS.remove(listener.getUserName()));
+        ServerPlayConnectionEvents.DISCONNECT.register(
+                (handler, server) -> SESSIONS.remove(handler.getPlayer().getGameProfile().name()));
     }
 
     public static HorizonSessionManager sessions() {
@@ -48,6 +60,7 @@ public final class HorizonHandshakeServer {
             ServerLoginNetworking.LoginSynchronizer synchronizer) {
         boolean enabled = Boolean.parseBoolean(
                 System.getProperty("farhorizon.enabled", "true"));
+        SESSIONS.remove(listener.getUserName());
         Set<Identifier> dimensions = server.levelKeys().stream()
                 .map(resourceKey -> resourceKey.identifier())
                 .collect(Collectors.toUnmodifiableSet());
@@ -91,12 +104,12 @@ public final class HorizonHandshakeServer {
             HorizonHandshake.ServerOffer serverOffer) {
         if (!serverOffer.horizonEnabled()) {
             LOGGER.info("Horizon handshake disabled; accepting login without horizon support");
-            SESSIONS.remove(listener);
+            SESSIONS.remove(listener.getUserName());
             return;
         }
         if (!understood) {
             LOGGER.debug("Client did not understand the Horizon login offer; allowing vanilla login");
-            SESSIONS.remove(listener);
+            SESSIONS.remove(listener.getUserName());
             return;
         }
 
@@ -116,11 +129,13 @@ public final class HorizonHandshakeServer {
                             serverNegotiationOffer,
                             clientNegotiationOffer);
 
-            SESSIONS.store(listener, new HorizonSession(
+            SESSIONS.store(listener.getUserName(), new HorizonSession(
                     negotiated,
                     serverOffer,
                     clientOffer,
-                    serverOffer.dimensions()));
+                    serverOffer.dimensions(),
+                    null,
+                    false));
             LOGGER.info("Negotiated Horizon protocol {} with capabilities {}",
                     negotiated.version(),
                     negotiated.capabilities());
@@ -130,5 +145,54 @@ public final class HorizonHandshakeServer {
             listener.disconnect(Component.literal(
                     "FarHorizon login compatibility check failed: " + exception.getMessage()));
         }
+    }
+
+    private static void handleClientContext(
+            ClientContextPayload payload,
+            ServerPlayNetworking.Context context) {
+        String playerName = context.player().getGameProfile().name();
+        HorizonSession session = SESSIONS.get(playerName).orElse(null);
+        if (session == null) {
+            LOGGER.debug("Ignoring Horizon client context without a negotiated session for {}",
+                    playerName);
+            return;
+        }
+
+        String currentRegistryFingerprint =
+                ServerRegistryCompatibility.manifestFor(context.server()).fingerprint();
+        Identifier playerDimension = context.player().level().dimension().identifier();
+        try {
+            HorizonHandshake.requireCompatibleContext(
+                    session.serverOffer(),
+                    payload.registryFingerprint(),
+                    payload.dimension(),
+                    playerDimension);
+        } catch (HorizonHandshake.IncompatibleContextException exception) {
+            LOGGER.warn("Rejecting Horizon session for {}: {}", playerName, exception.getMessage());
+            context.player().connection.disconnect(Component.literal(
+                    "FarHorizon compatibility check failed: " + exception.getMessage()));
+            SESSIONS.remove(playerName);
+            return;
+        }
+        if (!currentRegistryFingerprint.equals(session.serverOffer().registryFingerprint())) {
+            LOGGER.error("Server registry manifest changed during Horizon login for {}", playerName);
+            context.player().connection.disconnect(Component.literal(
+                    "FarHorizon server registry changed during login."));
+            SESSIONS.remove(playerName);
+            return;
+        }
+
+        HorizonSession verifiedSession =
+                SESSIONS.confirmDimension(playerName, payload.dimension()).orElse(null);
+        if (verifiedSession == null || !verifiedSession.contextVerified()) {
+            LOGGER.error("Could not finalize Horizon session context for {}", playerName);
+            context.player().connection.disconnect(Component.literal(
+                    "FarHorizon could not finalize session compatibility."));
+            SESSIONS.remove(playerName);
+            return;
+        }
+        ServerPlayNetworking.send(context.player(), new ServerContextPayload(payload.dimension()));
+        LOGGER.info("Verified FarHorizon session for {} in {} with registry fingerprint {}",
+                playerName, payload.dimension(), payload.registryFingerprint());
     }
 }
