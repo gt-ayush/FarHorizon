@@ -141,14 +141,14 @@ class HorizonHandshakeTest {
         Identifier dimension = Identifier.parse("minecraft:overworld");
         HorizonSessionManager manager = new HorizonSessionManager();
 
-        manager.store("Ayush_X", session);
+        manager.store("Ayush_X (/15.204.197.187:44988)", session);
         assertEquals(session, manager.get("ayush_x").orElseThrow());
 
         HorizonSession verified = manager.confirmDimension("AYUSH_X", dimension).orElseThrow();
         assertTrue(verified.contextVerified());
         assertEquals(dimension, verified.verifiedDimension().orElseThrow());
 
-        manager.remove("Ayush_X");
+        manager.remove("Ayush_X (/15.204.197.187:44988)");
         assertTrue(manager.get("Ayush_X").isEmpty());
     }
 

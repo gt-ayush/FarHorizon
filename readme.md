@@ -616,10 +616,11 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 - [x] Confirm a live client/server login negotiates protocol 1.0 and the shared
   capability set.
 - [ ] Confirm the server receives the post-join context, validates the registry
-  fingerprint/dimension, and returns its context confirmation. The current
-  runtime log showed the server had discarded the negotiated session during
-  the login-to-play handoff; cleanup now occurs on play disconnect/server stop.
-  Re-run the live check to confirm the fix and client acknowledgement.
+  fingerprint/dimension, and returns its context confirmation. The latest live
+  logs exposed a session-key mismatch: Minecraft's login listener includes the
+  remote address in its loggable username, while the play-stage profile contains
+  only the username. Session keys now remove that login-only suffix. Rebuild and
+  redeploy the server, then re-run the live check; the client protocol is unchanged.
 - [ ] Verify incompatible protocol and required-capability rejection in a live
   client/server login.
 

@@ -48,6 +48,11 @@ public final class HorizonSessionManager {
     }
 
     private static String normalizeName(String playerName) {
-        return Objects.requireNonNull(playerName, "playerName").toLowerCase(Locale.ROOT);
+        String normalized = Objects.requireNonNull(playerName, "playerName");
+        int addressStart = normalized.indexOf(" (");
+        if (addressStart >= 0) {
+            normalized = normalized.substring(0, addressStart);
+        }
+        return normalized.toLowerCase(Locale.ROOT);
     }
 }
