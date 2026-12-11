@@ -10,6 +10,7 @@ import io.github.gt_ayush.farhorizon.registry.ServerRegistryCompatibility;
 import io.netty.buffer.Unpooled;
 import java.util.Set;
 import java.util.stream.Collectors;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
@@ -46,10 +47,9 @@ public final class HorizonHandshakeServer {
         ServerLoginConnectionEvents.QUERY_START.register(
                 (listener, server, sender, synchronizer) ->
                         startHandshake(listener, server, sender, synchronizer));
-        ServerLoginConnectionEvents.DISCONNECT.register(
-                (listener, server) -> SESSIONS.remove(listener.getUserName()));
         ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> SESSIONS.remove(handler.getPlayer().getGameProfile().name()));
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> SESSIONS.clear());
     }
 
     public static HorizonSessionManager sessions() {

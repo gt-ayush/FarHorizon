@@ -8,10 +8,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 public final class HorizonSessionManager {
+    public static final int MAX_SESSIONS = 4096;
+
     private final ConcurrentMap<String, HorizonSession> sessions = new ConcurrentHashMap<>();
 
-    public void store(String playerName, HorizonSession session) {
-        sessions.put(normalizeName(playerName), session);
+    public synchronized void store(String playerName, HorizonSession session) {
+        String key = normalizeName(playerName);
+        if (!sessions.containsKey(key) && sessions.size() >= MAX_SESSIONS) {
+            throw new IllegalStateException("FarHorizon session limit reached");
+        }
+        sessions.put(key, session);
     }
 
     public Optional<HorizonSession> get(String playerName) {
@@ -20,6 +26,10 @@ public final class HorizonSessionManager {
 
     public void remove(String playerName) {
         sessions.remove(normalizeName(playerName));
+    }
+
+    public void clear() {
+        sessions.clear();
     }
 
     public Optional<HorizonSession> confirmDimension(

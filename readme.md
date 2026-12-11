@@ -617,8 +617,9 @@ inputs invalidate old entries; disk limits and recovery tests pass.
   capability set.
 - [ ] Confirm the server receives the post-join context, validates the registry
   fingerprint/dimension, and returns its context confirmation. The current
-  runtime log only shows the client sending context; it contains no server
-  verification or client confirmation.
+  runtime log showed the server had discarded the negotiated session during
+  the login-to-play handoff; cleanup now occurs on play disconnect/server stop.
+  Re-run the live check to confirm the fix and client acknowledgement.
 - [ ] Verify incompatible protocol and required-capability rejection in a live
   client/server login.
 

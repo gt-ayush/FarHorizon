@@ -185,4 +185,41 @@ class HorizonHandshakeTest {
 
         assertFalse(unchanged.contextVerified());
     }
+
+    @Test
+    void sessionManagerBoundsEntriesAndSupportsServerShutdownCleanup() throws Exception {
+        HorizonHandshake.ServerOffer serverOffer = new HorizonHandshake.ServerOffer(
+                ProtocolVersion.CURRENT,
+                FINGERPRINT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of(),
+                Set.of(Identifier.parse("minecraft:overworld")),
+                true);
+        HorizonHandshake.ClientOffer clientOffer = new HorizonHandshake.ClientOffer(
+                ProtocolVersion.CURRENT,
+                Set.of(HorizonCapabilities.REGISTRY_MANIFEST),
+                Set.of());
+        ProtocolNegotiator.NegotiatedProtocol negotiated =
+                ProtocolNegotiator.negotiate(
+                        new ProtocolNegotiator.Offer(
+                                serverOffer.protocol(),
+                                serverOffer.supportedCapabilities(),
+                                serverOffer.requiredCapabilities()),
+                        new ProtocolNegotiator.Offer(
+                                clientOffer.protocol(),
+                                clientOffer.supportedCapabilities(),
+                                clientOffer.requiredCapabilities()));
+        HorizonSession session = new HorizonSession(
+                negotiated, serverOffer, clientOffer, serverOffer.dimensions(), null, false);
+        HorizonSessionManager manager = new HorizonSessionManager();
+
+        for (int index = 0; index < HorizonSessionManager.MAX_SESSIONS; index++) {
+            manager.store("player_" + index, session);
+        }
+        assertThrows(IllegalStateException.class, () -> manager.store("overflow", session));
+
+        manager.clear();
+        manager.store("overflow", session);
+        assertEquals(1, manager.playerNames().size());
+    }
 }
