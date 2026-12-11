@@ -599,7 +599,7 @@ inputs invalidate old entries; disk limits and recovery tests pass.
 
 ### Phase 4 — Protocol and server-to-client synchronization
 
-**4.1 Session and capability negotiation — implementation complete; live protocol check pending**
+**4.1 Session and capability negotiation — implementation complete; context verification pending**
 
 - [x] Exchange bounded Phase 1.3 offers over the Fabric login channel, negotiate
   protocol/capabilities, and reject incompatible recognized clients.
@@ -613,6 +613,12 @@ inputs invalidate old entries; disk limits and recovery tests pass.
   `-Dfarhorizon.enabled=false` allows login without Horizon capabilities.
   Clients that do not recognize the login query can also join without a Horizon
   session; they cannot use Horizon features.
+- [x] Confirm a live client/server login negotiates protocol 1.0 and the shared
+  capability set.
+- [ ] Confirm the server receives the post-join context, validates the registry
+  fingerprint/dimension, and returns its context confirmation. The current
+  runtime log only shows the client sending context; it contains no server
+  verification or client confirmation.
 - [ ] Verify incompatible protocol and required-capability rejection in a live
   client/server login.
 

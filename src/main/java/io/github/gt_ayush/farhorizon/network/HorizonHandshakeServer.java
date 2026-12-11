@@ -37,9 +37,12 @@ public final class HorizonHandshakeServer {
                 ClientContextPayload.TYPE, ClientContextPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(
                 ServerContextPayload.TYPE, ServerContextPayload.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(
+        if (!ServerPlayNetworking.registerGlobalReceiver(
                 ClientContextPayload.TYPE,
-                HorizonHandshakeServer::handleClientContext);
+                HorizonHandshakeServer::handleClientContext)) {
+            throw new IllegalStateException("FarHorizon client-context receiver is already registered");
+        }
+        LOGGER.info("Registered FarHorizon client-context receiver");
         ServerLoginConnectionEvents.QUERY_START.register(
                 (listener, server, sender, synchronizer) ->
                         startHandshake(listener, server, sender, synchronizer));
@@ -153,8 +156,10 @@ public final class HorizonHandshakeServer {
         String playerName = context.player().getGameProfile().name();
         HorizonSession session = SESSIONS.get(playerName).orElse(null);
         if (session == null) {
-            LOGGER.debug("Ignoring Horizon client context without a negotiated session for {}",
+            LOGGER.warn("Rejecting FarHorizon client context without a negotiated session for {}",
                     playerName);
+            context.player().connection.disconnect(Component.literal(
+                    "FarHorizon session negotiation was not completed."));
             return;
         }
 
